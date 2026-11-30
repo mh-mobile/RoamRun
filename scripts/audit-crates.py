@@ -21,6 +21,10 @@ KNOWN = {
     # brings chrono with its `afc` feature, which we turn on; afc reads a file's creation and
     # modified times with it (NaiveDateTime, services/afc/mod.rs). Leaving it is idevice's to do.
     "RUSTSEC-2026-0543": "chrono: unmaintained only, no flaw reported; idevice's afc reads file times with it",
+    # A wrong result on x86_64's AVX-512, fixed in 5.1.0 only; ed25519-dalek 2 and x25519-dalek 2 take
+    # curve25519-dalek 4. 4.1.3 has that backend only when nightly builds it (its build.rs): the
+    # archives and the Homebrew formula are built with a stable Rust, and the app is arm64.
+    "RUSTSEC-2026-0620": "curve25519-dalek: AVX-512 only, which 4.1.3 has only in a nightly build for x86_64",
 }
 
 def ask(url, body=None):
