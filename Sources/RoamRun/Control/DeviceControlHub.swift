@@ -634,6 +634,8 @@ final class DeviceControlHub: @unchecked Sendable {
                 guard kept else { throw DeviceSession.Failure.message(Self.pairingCancelled) }
                 step(.done(udid: udid, unreached: unreached))
             } catch {
+                // In the log too, after what came: without it a pairing that failed looks under way there.
+                onLog?("device control: pairing: not kept: \(error)", device.id)
                 step(.failed("\(error)"))
             }
         }

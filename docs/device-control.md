@@ -198,6 +198,9 @@ The names are the Macs' Tailscale names. On the device, pick "cloud-mac" and typ
 would have the code in its output.
 
 - The far Mac waits up to 10 minutes for the other Mac, then up to 9 minutes for the pairing.
+- While the far Mac waits for the device, `pair control` says on stderr, as `Pairing:` lines, the
+  connections that come and why one ended before a code. They come through the Mac beside the device
+  and have its address; it tries the port once first (a connection that ends with 0 bytes read).
 - A wrong code ends `pair introduce`, not the far Mac's command. Run `pair introduce` again and
   the far Mac makes a new code: five tries in all.
 - The far Mac needs the RoamRun app open in a logged-in session. It needs neither Xcode nor the

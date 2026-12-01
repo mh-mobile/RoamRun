@@ -733,10 +733,17 @@ advertisement before exiting (observed on macOS; on Windows for Ctrl-C and closi
   the using machine on TCP 41830 and its dynamic pairing port. If `pair introduce` reports
   that the device's own advertisement was not seen, it may never have been paired before:
   complete a local pairing first.
-- **Either waits and no code comes:** both say on stderr each connection that comes to the
-  pairing's port, why one ended before a code was shown, and which were turned away as not from the
-  address awaited. With no connection said, none reached the command: look at the firewall, and at
-  the network between. The lines hold addresses, so read them before you post them.
+- **`pair control --to` or `--with` waits and no code comes:** after 0.14.0 both say on stderr, as
+  `Pairing:` lines, what comes to the pairing's port: “a connection from”, why it ended before a
+  code was shown, and “turned away” for one that isn't from the address awaited. At most 40 of
+  each are said.
+  - With `--to` the address is the device's own. With no connection said, nothing reached the
+    command: look at the firewall, and at the network between.
+  - With `--with` every connection comes through the near machine, and has its address. `pair
+    introduce` tries the port once before it announces anything: that is the connection that ends
+    with 0 bytes read. Only one after it is the device's. Whether the device reached the near machine,
+    `pair introduce` says there. The Introducer app makes no such try.
+  - Remove device identifiers, names and network addresses before you post the lines.
 - **The code was rejected:** a pairing that did not complete is not kept. Retry with a
   fresh introduction and the newly displayed code. The remote waiting command may
   remain active for another attempt, as its output indicates.

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import RoamRun
 import DeviceControl
@@ -711,9 +712,10 @@ private final class IntroducedPairing: PairingListener, @unchecked Sendable {
     }
 
     func accept(
-        note _: @escaping @Sendable (String) -> Void,
+        note: @escaping @Sendable (String) -> Void,
         code show: @escaping @Sendable (String) -> Void
     ) throws -> DevicePairing.Paired {
+        note("a connection from 192.0.2.1:50000")
         if let code {
             show(code)
         }
@@ -881,6 +883,15 @@ extension TimingSensitive {
             #expect(until {
                 how(i, id).state == "code"
             } && how(i, id).code == "246810")
+            // What came to the listener is said to who asks, a line once.
+            let said = OSAllocatedUnfairLock<[String: Int]>(initialState: [:])
+            var lines: [String] = []
+            for _ in 0 ..< 2 {
+                CLI.noteArrivals(how(i, id).notes, of: "\(id)", said: said) {
+                    lines.append($0)
+                }
+            }
+            #expect(lines == ["Pairing: a connection from 192.0.2.1:50000"])
             #expect(begin(i, UUID()).reason == PairWire.Refusal.failed.rawValue) // one at a time
             pairing.pairNow()
             #expect(until {

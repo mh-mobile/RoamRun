@@ -952,12 +952,15 @@ private final class StandInPairing: PairingListener, @unchecked Sendable {
     #expect(lines.count == 3 && lines[0] == "device control: pairing: listening on 127.0.0.1:\(socket.port)")
     #expect(lines.count == 3 && lines[1].hasPrefix("device control: pairing: a connection from 127.0.0.1:"))
     #expect(lines.count == 3 && lines[2]
-        .hasSuffix("(0 bytes came, 0 were sent): it closed the connection"))
+        .hasSuffix("(0 bytes read, 0 written): it closed the connection"))
     #expect(steps.withLock {
         $0
     } == [.waiting("RoamRun (test)")])
     hub.cancelPairing(attempt)
     #expect(soon(ended))
+    #expect(logged.withLock {
+        $0.last
+    } == "device control: pairing: not kept: cancelled")
 }
 
 /// A cancel is its attempt's own: another pairing begun right after doesn't undo it.

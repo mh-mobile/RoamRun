@@ -1875,7 +1875,7 @@ pub struct RRPairing {
 
 /// A device that connects gets this long to ask for a code; one that stays silent is dropped
 /// for the next (a connection alone doesn't mean a device that wants to pair).
-const BEFORE_CODE: Duration = Duration::from_secs(25);
+const BEFORE_CODE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 25 });
 /// The user's part: reading the code and entering it on the device.
 const ENTER_CODE: Duration = Duration::from_secs(180);
 const TICK: Duration = Duration::from_millis(250);
@@ -2065,9 +2065,11 @@ fn taken(from: std::net::IpAddr, only: Option<std::net::IpAddr>) -> bool {
     only.is_none_or(|only| from.to_canonical() == only.to_canonical())
 }
 
-/// Connections whose end is noted while one pairing is waited for: a network that knocks on every
-/// port mustn't fill the log.
+/// Connections noted while one pairing is waited for, and as many turned away: a network that knocks
+/// on every port mustn't fill the log. That a code was asked for is noted always.
 const NOTED: u32 = 40;
+/// Connections that came while another is heard, taken in the order they came.
+const WAITING: usize = 16;
 
 /// What a listener takes, for the log: lsof calls one that takes IPv4 too "IPv6".
 fn takes(listener: &TcpListener) -> String {
@@ -2091,11 +2093,13 @@ fn before_code(e: &idevice::IdeviceError) -> String {
             "it asked to verify an earlier pairing, not to make one".into(),
         E::UnexpectedResponse(m) => m.clone(),
         E::Socket(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => "it closed the connection".into(),
-        other => format!("{other:?}"),
+        E::Socket(e) => e.to_string(),
+        E::Json(e) => format!("what it sent isn't JSON ({e})"),
+        other => other.to_string(),
     }
 }
 
-/// A connection that counts what came and what was sent: how far it got, where it fails.
+/// A connection that counts what was read and written: how far it got, where it fails.
 #[derive(Debug)]
 struct Counted {
     stream: tokio::net::TcpStream,
@@ -2121,53 +2125,90 @@ impl tokio::io::AsyncWrite for Counted {
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.stream).poll_shutdown(cx) }
 }
 
+/// What came to a pairing's listener and hasn't been heard yet, and how much of it was noted.
+#[derive(Default)]
+struct Arrivals {
+    waiting: std::collections::VecDeque<(tokio::net::TcpStream, String, u32, Instant)>,
+    failed: u32,
+    came: u32,
+    turned_away: u32,
+}
+
+impl Arrivals {
+    /// Takes what has come by now, or within `wait` when nothing has.
+    async fn take(&mut self, pairing: &RRPairing, wait: Duration, note: &(impl Fn(&str) + Sync)) -> Result<(), String> {
+        let mut wait = wait;
+        // So many at a time: a flood mustn't keep the caller from its own part.
+        for _ in 0..4 * WAITING {
+            if self.waiting.len() >= WAITING { break }
+            let Ok(accepted) = tokio::time::timeout(wait, pairing.listener.accept()).await else { break };
+            let Some((stream, from)) = taken_one(accepted, &mut self.failed).map_err(|e| format!("can't accept: {e}"))? else {
+                if !wait.is_zero() { tokio::time::sleep(TICK).await; }
+                break;
+            };
+            let name = match from.ip().to_canonical() {
+                std::net::IpAddr::V4(ip) => format!("{ip}:{}", from.port()),
+                std::net::IpAddr::V6(_) => from.to_string(),
+            };
+            let awaited = taken(from.ip(), pairing.only);
+            let count = if awaited { &mut self.came } else { &mut self.turned_away };
+            *count = count.saturating_add(1);
+            if *count <= NOTED {
+                let only = pairing.only.map(|only| only.to_string()).unwrap_or_default();
+                note(&if awaited { format!("a connection from {name}") } else { format!("a connection from {name}, turned away: only {only} is answered") });
+            } else if *count == NOTED + 1 {
+                note(if awaited { "more connections came: they aren't logged" } else { "more connections were turned away: they aren't logged" });
+            }
+            if awaited {
+                self.waiting.push_back((stream, name, self.came, Instant::now()));
+            }
+            wait = Duration::ZERO;
+        }
+        Ok(())
+    }
+
+    /// What is never heard, as the wait ends.
+    fn left(&self, note: &(impl Fn(&str) + Sync)) {
+        for (_, from, number, _) in &self.waiting {
+            if *number <= NOTED { note(&format!("{from} was never heard: the wait ended first")); }
+        }
+    }
+}
+
 async fn accept_pairing(pairing: &RRPairing, show: &(impl Fn(&str) + Sync), note: &(impl Fn(&str) + Sync)) -> Result<(idevice::remote_pairing::PeerDevice, String), NotPaired> {
     let cancelled = || pairing.cancelled.load(Ordering::Relaxed);
-    let mut failed = 0;
-    let mut came: u32 = 0;
+    let mut arrivals = Arrivals::default();
     note(&takes(&pairing.listener));
     loop {
-        let (stream, from) = loop {
-            if cancelled() { return Err("cancelled".into()); }
-            if let Ok(accepted) = tokio::time::timeout(TICK, pairing.listener.accept()).await {
-                let Some((stream, from)) = taken_one(accepted, &mut failed).map_err(|e| format!("can't accept: {e}"))? else {
-                    tokio::time::sleep(TICK).await;
-                    continue;
-                };
-                break (stream, from);
+        let (stream, from, number, arrived) = loop {
+            if cancelled() {
+                // What has come by now came, also when nobody hears it any more.
+                let _ = arrivals.take(pairing, Duration::ZERO, note).await;
+                arrivals.left(note);
+                return Err("cancelled".into());
             }
+            if let Some(next) = arrivals.waiting.pop_front() { break next }
+            arrivals.take(pairing, TICK, note).await?;
         };
-        came = came.saturating_add(1);
-        let note = |line: &str| if came <= NOTED { note(line) };
-        let last = || if came == NOTED { note("more connections aren't logged") };
-        let awaited = taken(from.ip(), pairing.only);
-        let from = match from.ip().to_canonical() {
-            std::net::IpAddr::V4(ip) => format!("{ip}:{}", from.port()),
-            std::net::IpAddr::V6(_) => from.to_string(),
-        };
-        if !awaited {
-            note(&format!("a connection from {from}, turned away: only {} is answered", pairing.only.map(|only| only.to_string()).unwrap_or_default()));
-            last();
-            continue;
-        }
-        note(&format!("a connection from {from}"));
+        let noted = |line: &str| if number <= NOTED { note(line) };
         let count = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
         let stream = Counted { stream, count: count.clone() };
-        let ended = |connected: Instant, why: &str| {
-            note(&format!("{from} ended before a code was shown, after {:.1} s ({} bytes came, {} were sent): {why}",
-                          connected.elapsed().as_secs_f64(), count.0.load(Ordering::Relaxed), count.1.load(Ordering::Relaxed)));
-            last();
+        let connected = Instant::now();
+        let waited = connected - arrived;
+        if waited > TICK { noted(&format!("{from} was heard after {:.1} s: another connection was heard until then", waited.as_secs_f64())); }
+        let ended = |why: &str| {
+            noted(&format!("{from} ended before a code was shown, after {:.1} s ({} bytes read, {} written): {why}",
+                           connected.elapsed().as_secs_f64(), count.0.load(Ordering::Relaxed), count.1.load(Ordering::Relaxed)));
         };
         let mut file = pairing.file.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut host = PairableHost::new(RpPairingSocket::new_device(stream), pairing.info.clone());
         let shown: Mutex<Option<Instant>> = Mutex::new(None);
         let when_shown = || *shown.lock().unwrap_or_else(|e| e.into_inner());
-        let connected = Instant::now();
         let outcome = {
             let exchange = host.accept(&mut file, |pin| {
                 *shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-                note(&format!("{from} asked for a code: it is shown"));
                 show(&pin);
+                note(&format!("{from} asked for a code"));
                 std::future::ready(())
             });
             tokio::pin!(exchange);
@@ -2175,8 +2216,12 @@ async fn accept_pairing(pairing: &RRPairing, show: &(impl Fn(&str) + Sync), note
                 tokio::select! {
                     done = &mut exchange => break Some(done),
                     _ = tokio::time::sleep(TICK) => {
+                        // This connection is heard to its end, whatever fails there: the next wait finds it out.
+                        let _ = arrivals.take(pairing, Duration::ZERO, note).await;
+                        arrivals.failed = 0;
                         if cancelled() {
-                            if when_shown().is_none() { ended(connected, "the wait was cancelled"); }
+                            if when_shown().is_none() { ended("the wait ended"); }
+                            arrivals.left(note);
                             return Err("cancelled".into());
                         }
                         match when_shown() {
@@ -2198,8 +2243,8 @@ async fn accept_pairing(pairing: &RRPairing, show: &(impl Fn(&str) + Sync), note
             // After the code was shown, a failure is the pairing's (a wrong code, a change of mind).
             Some(Err(e)) if when_shown().is_some() => return Err(after_code(&e)),
             // Before it, it was no device that wanted to pair: the next one is waited for.
-            Some(Err(e)) => ended(connected, &before_code(&e)),
-            None => ended(connected, "it asked for no code in time"),
+            Some(Err(e)) => ended(&before_code(&e)),
+            None => ended("it asked for no code in time"),
         }
     }
 }
@@ -2688,11 +2733,11 @@ mod tests {
         assert!(lines[0].starts_with("listening on 127.0.0.1:"), "{lines:?}");
         let ended: Vec<&String> = lines.iter().filter(|l| l.contains("ended before a code")).collect();
         assert_eq!(ended.len(), 3, "{lines:?}");
-        assert!(ended[0].ends_with("0 were sent): it asked to verify an earlier pairing, not to make one"), "{lines:?}");
-        assert!(ended[1].contains("(0 bytes came, 0 were sent): it closed the connection"), "{lines:?}");
-        assert!(!ended[2].contains("(0 bytes came"), "{lines:?}");
+        assert!(ended[0].ends_with("0 written): it asked to verify an earlier pairing, not to make one"), "{lines:?}");
+        assert!(ended[1].contains("(0 bytes read, 0 written): it closed the connection"), "{lines:?}");
+        assert!(!ended[2].contains("(0 bytes read"), "{lines:?}");
         assert_eq!(lines.iter().filter(|l| l.starts_with("a connection from 127.0.0.1:")).count(), 4, "{lines:?}");
-        assert!(lines.last().unwrap().ends_with("asked for a code: it is shown"), "{lines:?}");
+        assert!(lines.last().unwrap().ends_with("asked for a code"), "{lines:?}");
     }
 
     /// A connection still open when the wait is given up says how far it had come.
@@ -2702,39 +2747,86 @@ mod tests {
             std::mem::forget(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
             std::thread::sleep(Duration::from_millis(600));
         });
-        assert!(lines.last().unwrap().ends_with("(0 bytes came, 0 were sent): the wait was cancelled"), "{lines:?}");
+        assert!(lines.last().unwrap().ends_with("(0 bytes read, 0 written): the wait ended"), "{lines:?}");
     }
 
     /// A connection from another address than the one awaited came all the same: the log has it, as turned away.
+    /// However many do, the one awaited is logged.
     #[test]
     fn a_connection_turned_away_is_noted() {
         let lines = noted_for(local(), Some("192.0.2.1".parse().unwrap()), |port| {
             for _ in 0..NOTED + 5 { knock(("127.0.0.1", port), &pairing_lines(false)); }
         });
         assert!(lines[1].starts_with("a connection from 127.0.0.1:") && lines[1].ends_with(", turned away: only 192.0.2.1 is answered"), "{lines:?}");
-        assert_eq!(lines.iter().filter(|l| l.contains("turned away")).count(), NOTED as usize);
-        assert_eq!(lines.last().unwrap(), "more connections aren't logged");
-        let lines = noted_for(local(), Some("127.0.0.1".parse().unwrap()), |port| knock(("127.0.0.1", port), &pairing_lines(false)));
-        assert!(lines.last().unwrap().ends_with("asked for a code: it is shown"), "{lines:?}");
+        assert_eq!(lines.iter().filter(|l| l.contains(", turned away")).count(), NOTED as usize);
+        assert_eq!(lines.last().unwrap(), "more connections were turned away: they aren't logged");
     }
 
-    /// A network that knocks on every port doesn't fill the log.
+    /// A network that knocks on every port doesn't fill the log, and doesn't keep it from saying that a code was asked for.
     #[test]
     fn only_so_many_connections_are_noted() {
         let lines = noted(local(), |port| {
             for _ in 0..NOTED + 5 { knock(("127.0.0.1", port), &pairing_lines(true)); }
+            knock(("127.0.0.1", port), &pairing_lines(false));
         });
         assert_eq!(lines.iter().filter(|l| l.contains("ended before a code")).count(), NOTED as usize);
-        assert_eq!(lines.last().unwrap(), "more connections aren't logged");
+        assert_eq!(lines.iter().filter(|l| *l == "more connections came: they aren't logged").count(), 1);
+        assert!(lines.last().unwrap().ends_with(" asked for a code"), "{lines:?}");
     }
 
-    /// The device comes over IPv4 or IPv6, and the log says both are taken (lsof says "IPv6").
+    /// One that says nothing is heard for a while, and then dropped; what comes meanwhile is logged as it comes, and
+    /// heard in its turn — or said never to have been, if the wait ends first.
+    #[test]
+    fn a_connection_that_comes_while_another_is_heard_is_noted() {
+        let lines = noted(local(), |port| {
+            let _silent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            knock(("127.0.0.1", port), &pairing_lines(false));
+        });
+        let at = |what: &str| lines.iter().position(|l| l.contains(what)).unwrap_or_else(|| panic!("{what}: {lines:?}"));
+        assert!(lines[1].starts_with("a connection from ") && lines[2].starts_with("a connection from "), "{lines:?}");
+        assert!(lines[at("ended before a code")].ends_with("(0 bytes read, 0 written): it asked for no code in time"), "{lines:?}");
+        assert!(at("was heard after") > at("ended before a code") && at("was heard after") < at("asked for a code"), "{lines:?}");
+        let lines = noted(local(), |port| {
+            let streams = [0, 1].map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
+            std::thread::sleep(Duration::from_millis(600));
+            std::mem::forget(streams);
+        });
+        assert!(lines.iter().any(|l| l.ends_with("): the wait ended")), "{lines:?}");
+        assert!(lines.last().unwrap().ends_with(" was never heard: the wait ended first"), "{lines:?}");
+    }
+
+    /// How far a connection got: what was read of it, and what it was sent.
+    #[test]
+    fn what_was_written_is_counted() {
+        let lines = noted(local(), |port| {
+            let first = pairing_lines(false);
+            let handshake = 11 + u16::from_be_bytes([first[9], first[10]]) as usize;
+            knock(("127.0.0.1", port), &first[..handshake]);
+        });
+        let line = lines.iter().find(|l| l.contains("ended before a code")).unwrap();
+        assert!(line.contains(" bytes read, ") && !line.contains("(0 bytes") && !line.contains(", 0 written"), "{line}");
+    }
+
+    #[test]
+    fn why_it_ended_reads_as_words() {
+        use idevice::IdeviceError as E;
+        assert_eq!(super::before_code(&E::Socket(std::io::ErrorKind::UnexpectedEof.into())), "it closed the connection");
+        assert!(!super::before_code(&E::Socket(std::io::Error::from_raw_os_error(54))).contains("Os {"));
+        assert_eq!(super::before_code(&E::UnexpectedResponse("unexpected pair-setup state".into())), "unexpected pair-setup state");
+    }
+
+    /// The device comes over IPv4 or IPv6, and the log says both are taken (lsof says "IPv6"). In CI alone: it listens
+    /// on every address, which a Mac whose firewall is on asks about.
     #[test]
     fn the_listener_takes_ipv4_and_ipv6_and_says_so() {
+        if std::env::var_os("CI").is_none() { return }
         for to in ["127.0.0.1", "::1"] {
             let lines = noted(None, |port| knock((to, port), &pairing_lines(false)));
             assert!(lines[0].starts_with("listening on port ") && lines[0].ends_with(" (IPv4 and IPv6)"), "{lines:?}");
-            assert!(lines.last().unwrap().ends_with("asked for a code: it is shown"), "{to}: {lines:?}");
+            let from = if to == "::1" { "a connection from [::1]:" } else { "a connection from 127.0.0.1:" };
+            assert!(lines[1].starts_with(from), "{lines:?}");
+            assert!(lines.last().unwrap().ends_with("asked for a code"), "{to}: {lines:?}");
         }
     }
 

@@ -96,24 +96,39 @@ fn device_named<'a>(peer: &'a str, with: &'a str) -> &'a str {
 }
 
 /// What the device answered, where it did just as this was given up: a pairing it made isn't dropped.
-fn late(told: &mpsc::Receiver<Result<String, String>>) -> Option<String> {
-    told.try_iter().filter_map(Result::ok).find(|answer| device::said(answer.clone()).is_ok())
+fn late(told: &mpsc::Receiver<Told>) -> Option<String> {
+    let mut made = None;
+    for told in told.try_iter() {
+        match told {
+            Told::Line(line) => say(&format!("Pairing: {line}")),
+            Told::Answer(answer) if device::said(answer.clone()).is_ok() => made = Some(answer),
+            _ => {}
+        }
+    }
+    made
 }
 
-// Not eprintln!: it panics once the terminal is gone, and what is announced must still be taken back.
-/// Waits for the device on a thread of its own: tells the code (Err), then the answer (Ok). What comes to the
-/// listener is said as it happens: without it, a device that can't reach this machine and one that fails look alike.
-#[allow(clippy::type_complexity)]
-fn waiting(pairing: &Arc<Pairing>, say: impl Fn(&str) + Send + Sync + 'static) -> (mpsc::Receiver<Result<String, String>>, std::thread::JoinHandle<()>) {
+/// What is told of a pairing that is waited for, as it happens.
+enum Told {
+    /// For the person: what comes to the listener. Without it, a device that can't reach this machine and one that fails look alike.
+    Line(String),
+    Code(String),
+    Answer(String),
+}
+
+/// Waits for the device on a thread of its own. It only tells: a terminal that takes no output mustn't hold it up.
+fn waiting(pairing: &Arc<Pairing>) -> (mpsc::Receiver<Told>, std::thread::JoinHandle<()>) {
     let (tell, told) = mpsc::channel();
     let pairing = pairing.clone();
     let waits = std::thread::spawn(move || {
-        let answer = pairing.accept(|digits| { let _ = tell.send(Err(digits.to_string())); }, say);
-        let _ = tell.send(Ok(answer));
+        let answer = pairing.accept(|digits| { let _ = tell.send(Told::Code(digits.to_string())); },
+                                    |line| { let _ = tell.send(Told::Line(line.to_string())); });
+        let _ = tell.send(Told::Answer(answer));
     });
     (told, waits)
 }
 
+// Not eprintln!: it panics once the terminal is gone, and what is announced must still be taken back.
 fn say(line: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stderr(), "{line}");
@@ -207,15 +222,16 @@ fn paired(mut link: Wire, with: &str, me: &str, own: Ipv4Addr, only: Ipv4Addr, l
     let offer = match offer(&advert) { Ok(offer) => offer, Err(why) => return refuse(&mut link, "failed", why) };
     let attempt = uuid().map_err(Stopped::For)?;
     link.send(&format!("offer {offer}")).and_then(|()| link.send(&format!("attempt {attempt}"))).map_err(Stopped::For)?;
-    note!("{with} has this machine's offer, and carries the device's connection to TCP port {port} here (another each time: {with} has to be let in on it). On the device: Settings › Privacy & Security › Developer Mode › “{shown}”, and type the code that shows here (and there). It is given 5 minutes there.");
+    note!("{with} has this machine's offer, and carries the device's connection to TCP port {port} here (another each time: {with} has to be let in on it, and may try it once first). On the device: Settings › Privacy & Security › Developer Mode › “{shown}”, and type the code that shows here (and there). It is given 5 minutes there.");
     let pairing = Arc::new(pairing);
-    let (told, waits) = waiting(&pairing, say);
+    let (told, waits) = waiting(&pairing);
     let until = Instant::now() + PAIRING;
     let answer = loop {
         match told.recv_timeout(Duration::from_millis(200)) {
             // The code: shown here, and sent to where the device is.
-            Ok(Err(digits)) => { note!("Code: {digits}"); let _ = link.send(&format!("code {digits}")); }
-            Ok(Ok(answer)) => break Ok(answer),
+            Ok(Told::Code(digits)) => { note!("Code: {digits}"); let _ = link.send(&format!("code {digits}")); }
+            Ok(Told::Line(line)) => { note!("Pairing: {line}"); continue }
+            Ok(Told::Answer(answer)) => break Ok(answer),
             Err(_) => {}
         }
         if Instant::now() >= until { break Err("no pairing was made in 7 minutes".to_string()) }
@@ -276,16 +292,22 @@ pub fn here(to: &str, name: Option<String>, sealed: bool) -> Result<String, Stri
     let announcement = crate::announce::start(&format!("{}.local.", crate::HOST_SERVICE), &identifier, local, read.port, &read.txt)?;
     say(&format!("Announced “{shown}” on {local} (TCP port {}, which {lan} has to be let in on); only {} is taken. On the device: Settings › Privacy & Security › Developer Mode › “{shown}”, and type the code that shows here. 7 minutes at most; Ctrl-C gives up.", read.port, device.dns));
     let pairing = Arc::new(pairing);
-    let (told, waits) = waiting(&pairing, say);
+    let (told, waits) = waiting(&pairing);
     let until = Instant::now() + PAIRING;
+    let mut came = false;
     let answer = runtime.block_on(async {
         // Ctrl-C, and a closed terminal or a dropped ssh session too.
         let answer = match crate::stops() {
             Err(why) => Err(why),
             Ok(mut stopped) => loop {
                 match told.try_recv() {
-                    Ok(Err(digits)) => say(&format!("Code: {digits}")),
-                    Ok(Ok(answer)) => break Ok(answer),
+                    Ok(Told::Code(digits)) => say(&format!("Code: {digits}")),
+                    Ok(Told::Line(line)) => {
+                        came = came || (line.starts_with("a connection from ") && !line.contains(", turned away"));
+                        say(&format!("Pairing: {line}"));
+                        continue;
+                    }
+                    Ok(Told::Answer(answer)) => break Ok(answer),
                     Err(_) => {}
                 }
                 if Instant::now() >= until { break Err("no pairing was made in 7 minutes".to_string()) }
@@ -303,7 +325,7 @@ pub fn here(to: &str, name: Option<String>, sealed: bool) -> Result<String, Stri
     if answer.is_err() { pairing.cancel(); }
     let _ = waits.join();
     let answer = answer.or_else(|why| late(&told).ok_or(why))
-        .map_err(|why| if why.starts_with("no pairing") {
+        .map_err(|why| if why.starts_with("no pairing") && !came {
             format!("{why}: nothing was kept. If the device showed “{shown}” and nothing came of picking it: this machine's firewall may keep the device ({lan}) from TCP port {} here", read.port)
         } else { format!("{why}: nothing was kept") })?;
     let made = device::said(answer).map_err(|why| format!("the device didn't pair ({why}): nothing was kept. If “{shown}” is in the device's list all the same, remove it there. Run this again"))?;
@@ -347,24 +369,21 @@ mod tests {
     /// Both ways of pairing wait here: a connection that ends before a code, and one turned away, are said while the wait goes on.
     #[test]
     fn what_comes_to_the_listener_is_said() {
-        for (only, word) in [("127.0.0.1", "(0 bytes came, 0 were sent): it closed the connection"), ("192.0.2.1", ", turned away: only 192.0.2.1 is answered")] {
+        for (only, word) in [("127.0.0.1", "(0 bytes read, 0 written): it closed the connection"), ("192.0.2.1", ", turned away: only 192.0.2.1 is answered")] {
             let socket = TcpListener::bind("127.0.0.1:0").unwrap();
             let at = socket.local_addr().unwrap();
             let (pairing, _) = Pairing::listen_on("test", MODEL, "test-host", socket, only).unwrap();
             let pairing = Arc::new(pairing);
-            let (tell, lines) = mpsc::channel();
-            let tell = std::sync::Mutex::new(tell);
-            let (told, waits) = waiting(&pairing, move |line: &str| { let _ = tell.lock().unwrap().send(line.to_string()); });
-            let next = || lines.recv_timeout(Duration::from_secs(10)).unwrap();
+            let (told, waits) = waiting(&pairing);
+            let next = || match told.recv_timeout(Duration::from_secs(10)).unwrap() { Told::Line(line) => line, _ => panic!("the wait goes on") };
             assert_eq!(next(), format!("listening on {at}"));
             drop(std::net::TcpStream::connect(at).unwrap());
             let mut line = next();
             assert!(line.starts_with("a connection from 127.0.0.1:"), "{line}");
             if only == "127.0.0.1" { line = next(); }
             assert!(line.ends_with(word), "{line}");
-            assert!(matches!(told.try_recv(), Err(mpsc::TryRecvError::Empty)), "the wait goes on");
             pairing.cancel();
-            assert!(told.recv_timeout(Duration::from_secs(10)).unwrap().unwrap().contains("cancelled"));
+            assert!(matches!(told.recv_timeout(Duration::from_secs(10)).unwrap(), Told::Answer(answer) if answer.contains("cancelled")));
             waits.join().unwrap();
         }
     }
