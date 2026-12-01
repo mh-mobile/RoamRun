@@ -182,7 +182,7 @@ final class DeviceMCP: @unchecked Sendable {
                 "capabilities": ["tools": [String: Any]()],
                 "serverInfo": [
                     "name": "roamrun",
-                    "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+                    "version": Bundle.app.versionText
                 ],
                 "instructions": publish == nil ? Self.instructions : Self.otaInstructions])
         case "ping":

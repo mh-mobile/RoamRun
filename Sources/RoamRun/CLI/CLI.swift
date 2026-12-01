@@ -224,15 +224,7 @@ enum CLI {
                 exit(0)
             }
             if args[0] == "version" || args[0] == "--version" {
-                // Through the /usr/local/bin link, Bundle.main isn't the app: resolve it.
-                let app = Bundle.main
-                    .executableURL?
-                    .resolvingSymlinksInPath()
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                let info = app.flatMap(Bundle.init(url:))?.infoDictionary ?? Bundle.main.infoDictionary
-                let version = info?["CFBundleShortVersionString"] as? String ?? "dev"
+                let version = Bundle.app.versionText
                 let check: Bool
                 switch parse(args) {
                 case .success(let p): check = p.flags.contains("--check")
