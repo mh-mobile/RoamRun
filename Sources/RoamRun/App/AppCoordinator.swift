@@ -169,6 +169,11 @@ final class AppCoordinator: ObservableObject {
         deviceControl.onIntroduction = { [introductions] request in
             introductions.answer(request)
         }
+        introductions.onLog = { [weak self] message in
+            Task { @MainActor in
+                self?.logStore.log(message)
+            }
+        }
         introductions.claim = { [deviceControl] in
             deviceControl.claimPairing($0)
         }

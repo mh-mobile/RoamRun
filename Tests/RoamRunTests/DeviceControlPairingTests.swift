@@ -764,7 +764,11 @@ private final class StandInPairing: PairingListener, @unchecked Sendable {
         turn.signal()
     }
 
-    func accept(code: @escaping @Sendable (String) -> Void) throws -> DevicePairing.Paired {
+    func accept(
+        note: @escaping @Sendable (String) -> Void,
+        code _: @escaping @Sendable (String) -> Void
+    ) throws -> DevicePairing.Paired {
+        note("a connection from 192.0.2.1:50000")
         waiting.signal()
         held(turn)
         if lock.withLock({
@@ -876,14 +880,84 @@ private final class StandInPairing: PairingListener, @unchecked Sendable {
         hub.listening = { _, _ in
             listener
         }
+        // What comes to the listener is in the log of the device it waits for.
+        let logged = OSAllocatedUnfairLock<[String]>(initialState: [])
+        hub.onLog = { line, id in
+            logged.withLock {
+                $0.append("\(id == request.id) \(line)")
+            }
+        }
         let (said, all, ended) = steps()
         hub.pair(request, as: "x", step: said)
         #expect(soon(listener.waiting))
         listener.pairNow()
         #expect(soon(ended))
+        #expect(logged.withLock {
+            $0.first
+        } == "true device control: pairing: a connection from 192.0.2.1:50000")
         #expect(all().last == .done(udid: "UDID-1", unreached: nil))
         #expect(DeviceControlWire.hasPairing(udid: "UDID-1", in: dir))
     }
+}
+
+/// The library's own listener: a connection that comes and goes before a code is in the log, with nothing said on the sheet.
+@Test func aConnectionThatEndsBeforeTheCodeIsLogged() throws {
+    let dir = scratchDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (hub, _) = try standInHub(dir, paired: false)
+    defer { hub.stop() }
+    let socket = try PairLink.listening(ip: "127.0.0.1", port: 0, interface: nil)
+    let listener = try DevicePairing(
+        name: "RoamRun (test)",
+        host: UUID().uuidString,
+        socket: socket.fd,
+        only: "127.0.0.1"
+    )
+    hub.listening = { _, _ in
+        listener
+    }
+    let logged = OSAllocatedUnfairLock<[String]>(initialState: [])
+    let noted = DispatchSemaphore(value: 0)
+    hub.onLog = { line, _ in
+        logged.withLock {
+            $0.append(line)
+        }
+        noted.signal()
+    }
+    let steps = OSAllocatedUnfairLock<[DeviceControlHub.PairingStep]>(initialState: [])
+    let ended = DispatchSemaphore(value: 0)
+    let request = DeviceControlHub.PairingRequest(
+        id: UUID(),
+        name: "iPhone",
+        ip: "127.0.0.1",
+        port: 1,
+        udid: "UDID-1",
+        others: []
+    )
+    let attempt = UUID()
+    hub.pair(request, as: "x", attempt: attempt) { step in
+        steps.withLock {
+            $0.append(step)
+        }
+        if case .failed = step {
+            ended.signal()
+        }
+    }
+    #expect(soon(noted))
+    #expect(PairLink.connect(to: "127.0.0.1", port: socket.port, interface: nil) != nil) // and let go at once
+    #expect(soon(noted) && soon(noted))
+    let lines = logged.withLock {
+        $0
+    }
+    #expect(lines.count == 3 && lines[0] == "device control: pairing: listening on 127.0.0.1:\(socket.port)")
+    #expect(lines.count == 3 && lines[1].hasPrefix("device control: pairing: a connection from 127.0.0.1:"))
+    #expect(lines.count == 3 && lines[2]
+        .hasSuffix("(0 bytes came, 0 were sent): it closed the connection"))
+    #expect(steps.withLock {
+        $0
+    } == [.waiting("RoamRun (test)")])
+    hub.cancelPairing(attempt)
+    #expect(soon(ended))
 }
 
 /// A cancel is its attempt's own: another pairing begun right after doesn't undo it.

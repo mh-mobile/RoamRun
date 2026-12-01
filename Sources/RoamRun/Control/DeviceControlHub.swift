@@ -94,7 +94,10 @@ extension ControlledDevice {
 /// What a device pairs with: `DevicePairing`, or a stand-in for it in tests.
 protocol PairingListener: AnyObject, Sendable {
     var name: String { get }
-    func accept(code: @escaping @Sendable (String) -> Void) throws -> DevicePairing.Paired
+    func accept(
+        note: @escaping @Sendable (String) -> Void,
+        code: @escaping @Sendable (String) -> Void
+    ) throws -> DevicePairing.Paired
     func cancel()
 }
 
@@ -554,7 +557,9 @@ final class DeviceControlHub: @unchecked Sendable {
                     listening.cancel()
                 }
                 step(.waiting(listening.name))
-                let paired = try listening.accept {
+                let paired = try listening.accept(note: { [onLog] in
+                    onLog?("device control: pairing: \($0)", device.id)
+                }) {
                     step(.code($0))
                 }
                 step(.checking)

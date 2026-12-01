@@ -121,7 +121,9 @@ extension CLI {
             print(
                 "On \(profile.displayName) (iOS 27 or later, on this Mac's Wi‑Fi): Settings › Privacy & Security › Developer Mode › “\(listening.name)”."
             )
-            let paired = try listening.accept {
+            let paired = try listening.accept(note: {
+                note("roamrun: \($0)")
+            }) {
                 print("Enter this code there: \($0)")
             }
             let known = others.compactMap { o in

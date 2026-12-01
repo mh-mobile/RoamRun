@@ -198,7 +198,7 @@ impl Pairing {
             show(&unsafe { CStr::from_ptr(digits) }.to_string_lossy());
         }
         fn with<F: FnMut(&str)>(pairing: *mut RRPairing, code: &mut F) -> *mut c_char {
-            unsafe { rr_pairing_accept(pairing, Some(shown::<F>), code as *mut F as *mut std::ffi::c_void) }
+            unsafe { rr_pairing_accept(pairing, Some(shown::<F>), None, code as *mut F as *mut std::ffi::c_void) }
         }
         take(with(self.0, &mut code))
     }

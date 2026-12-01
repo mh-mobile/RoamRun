@@ -74,6 +74,9 @@ final class ControlIntroductions: @unchecked Sendable {
             .failure(.init(.failed, "stopping"))
         }
 
+    /// What comes to the listener, for the log.
+    var onLog: @Sendable (String) -> Void = { _ in }
+
     /// Not asked how it stands for this long, the command that began it is gone.
     var quiet: TimeInterval = 15
     var longest: TimeInterval = 720
@@ -186,7 +189,9 @@ final class ControlIntroductions: @unchecked Sendable {
                 guard let listener = lock.withLock({
                     attempts[id]?.listener
                 }) else { throw DeviceSession.Failure.message("stopped") }
-                return try listener.accept { [self] code in
+                return try listener.accept(note: { [onLog] in
+                    onLog("device control: pairing introduced by another Mac: \($0)")
+                }) { [self] code in
                     lock.withLock {
                         attempts[id]?.code = code
                     }

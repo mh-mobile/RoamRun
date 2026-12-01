@@ -710,7 +710,10 @@ private final class IntroducedPairing: PairingListener, @unchecked Sendable {
         }
     }
 
-    func accept(code show: @escaping @Sendable (String) -> Void) throws -> DevicePairing.Paired {
+    func accept(
+        note _: @escaping @Sendable (String) -> Void,
+        code show: @escaping @Sendable (String) -> Void
+    ) throws -> DevicePairing.Paired {
         if let code {
             show(code)
         }
