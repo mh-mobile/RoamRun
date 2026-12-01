@@ -98,7 +98,7 @@ extension CLI {
         }
         close(spare)
         // A reader of what is noted that has gone doesn't end it, with the file left behind.
-        _ = fcntl(STDERR_FILENO, F_SETNOSIGPIPE, 1)
+        signal(SIGPIPE, SIG_IGN)
         // The file is had before the pairing, and written through what was had: checked now and
         // written after the code was entered, another could be put there in between.
         let fd: Int32
@@ -132,7 +132,10 @@ extension CLI {
             let paired = try listening.accept(note: {
                 _ = Self.write(Data("roamrun: pairing: \($0)\n".utf8), to: STDERR_FILENO)
             }) {
-                print("Enter this code there: \($0)")
+                // Nobody to read the code: ended as by a signal, and nothing is left.
+                if !Self.write(Data("Enter this code there: \($0)\n".utf8), to: STDOUT_FILENO) {
+                    raise(SIGTERM)
+                }
             }
             let known = others.compactMap { o in
                 o.udid.map {

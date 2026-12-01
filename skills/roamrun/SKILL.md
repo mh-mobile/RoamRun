@@ -339,7 +339,9 @@ name>` when the device has another name on this Mac's tailnet): say which, don't
 loop. "…that goes on" or "isn't known": what was being kept may yet be — ask
 with `--attempt`, don't start again before that. A wrong code doesn't end this
 command: it says the pairing wasn't made and goes on waiting, up to five times,
-for the user to run `pair introduce` again on the other Mac — leave it running. An end
+for the user to run `pair introduce` again on the other Mac — leave it running. `Pairing:`
+lines on stderr are the connections that came: the first, with 0 bytes read, is the other Mac
+trying the port, not the device (the Introducer app makes none). They hold addresses: don't post them. An end
 that didn't reach the other Mac is asked about here with
 `roamrun pair control --attempt <id>` (the id both commands print) or `--last`.
 

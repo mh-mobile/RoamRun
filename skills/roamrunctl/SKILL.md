@@ -219,9 +219,9 @@ minutes, or the other machine says nobody waits, the usual reason is that this m
 doesn't let the other in (Tailscale's rules, a firewall): on port 41830, and on a port
 that is another each time. While it waits for the device, `pair control` says on stderr, as
 `Pairing:` lines, the connections that come there and why one ended before a code. With `--to`,
-none means the device didn't reach this machine; with `--with`, they come through the near
-machine, whose `pair introduce` first tries the port itself (the one with 0 bytes read). The lines
-hold addresses: don't post them. B needs this machine able to write its own devices folder
+none but those turned away means the device didn't reach this machine; with `--with`, they come
+through the near machine, whose `pair introduce` first tries the port itself (the first one, with 0
+bytes read; the Introducer app doesn't). The lines hold addresses: don't post them. B needs this machine able to write its own devices folder
 (`~/.config/roamrunctl/devices`, or `$XDG_CONFIG_HOME/roamrunctl/devices` when that is an
 absolute path; on Windows `%LOCALAPPDATA%\roamrunctl\devices`, `%APPDATA%`'s without it).
 

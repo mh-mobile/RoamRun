@@ -54,7 +54,9 @@ When in trouble, run `roamrun doctor` first.
   0.14.0, what came is logged: cancel and, before quitting RoamRun, open Activity log on the
   device's page. Look at the lines from this try's “listening on” to its “not kept”.
   - “a connection from”: something reached RoamRun, and a line after it says why it ended before a
-    code was shown. Other programs on the network can connect too: compare the address with the device's.
+    code was shown (“the wait ended” is your Cancel). The address is the one on the local network or
+    the cable, IPv4 or IPv6, not Tailscale's. Other programs on the network can connect too, but an
+    address you don't know may be the device's all the same.
   - No “a connection from” between the two: nothing reached RoamRun. Look at the Mac's firewall, and
     at the network between the two.
   - No “listening on”: RoamRun hasn't begun to wait (macOS may be asking about the Keychain), or

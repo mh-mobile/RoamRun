@@ -565,7 +565,7 @@ extension CLI {
                     }
                     note("\(other.dnsName) connected.")
                 case .offerSent(let id): note(
-                        "\(other.dnsName) has this Mac's offer and announces it to the device. Waiting for the device (9 minutes at most). Attempt \(id)."
+                        "\(other.dnsName) has this Mac's offer and announces it to the device\(itself ? "" : "; it may try the pairing's port once first"). Waiting for the device (9 minutes at most). Attempt \(id)."
                     )
                 case .again:
                     waitedAgain.withLock {
