@@ -737,8 +737,9 @@ advertisement before exiting (observed on macOS; on Windows for Ctrl-C and closi
   `Pairing:` lines, what comes to the pairing's port: “a connection from”, why it ended before a
   code was shown, and “turned away” for one that isn't from the address awaited. At most 40 of
   each are said.
-  - With `--to` the address is the device's own. With no connection said but those turned away, nothing reached the
-    command: look at the firewall, and at the network between.
+  - With `--to` the address is the device's own. With no connection said, nothing reached the
+    command: look at the firewall, and at the network between. One turned away did reach it, and may
+    be the device, if its address on the Wi-Fi isn't the one the command names: run the command again.
   - With `--with` the device's connection comes through the near machine, and has its address. `pair
     introduce` tries the port once before it announces anything: that is the first connection, which
     ends with 0 bytes read. Those after it are the device's. Whether the device reached the near machine,

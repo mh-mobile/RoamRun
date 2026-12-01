@@ -200,7 +200,8 @@ enum CLI {
     static var keepAlive: [AnyObject] = []
 
     nonisolated static func note(_ text: String) {
-        FileHandle.standardError.write(Data((text + "\n").utf8))
+        // Not FileHandle's write: that raises where nobody reads any more.
+        _ = write(Data((text + "\n").utf8), to: STDERR_FILENO)
     }
 
     /// What a command's earlier name is answered with; nil for any other word.
@@ -765,7 +766,7 @@ enum CLI {
 
     /// A runtime failure (exit 1). `fail` is for usage errors (exit 2).
     static func stop(_ why: String) -> Never {
-        FileHandle.standardError.write(Data("roamrun: \(why)\n".utf8))
+        note("roamrun: \(why)")
         exit(1)
     }
 

@@ -130,7 +130,7 @@ extension CLI {
                 "On \(profile.displayName) (iOS 27 or later, on this Mac's Wi‑Fi): Settings › Privacy & Security › Developer Mode › “\(listening.name)”."
             )
             let paired = try listening.accept(note: {
-                _ = Self.write(Data("roamrun: pairing: \($0)\n".utf8), to: STDERR_FILENO)
+                note("roamrun: pairing: \($0)")
             }) {
                 // Nobody to read the code: ended as by a signal, and nothing is left.
                 if !Self.write(Data("Enter this code there: \($0)\n".utf8), to: STDOUT_FILENO) {

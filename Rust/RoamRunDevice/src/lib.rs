@@ -2844,6 +2844,32 @@ mod tests {
         assert!(lines.last().unwrap().ends_with(" was never heard: the wait ended first"), "{lines:?}");
     }
 
+    /// What comes just before the wait ends came too, and what comes together is heard in turn.
+    #[test]
+    fn what_comes_as_the_wait_ends_is_noted() {
+        let lines = noted(local(), |port| {
+            std::mem::forget(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
+            std::thread::sleep(Duration::from_millis(60));
+            for _ in 0..3 { std::mem::forget(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()); }
+        });
+        assert_eq!(lines.iter().filter(|l| l.ends_with(" was never heard: the wait ended first")).count(), 3, "{lines:?}");
+        // It ends with a code shown and the device gone, just as another comes: taken by the end alone.
+        let lines = noted(local(), |port| {
+            use std::io::Write;
+            let mut first = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            first.write_all(&pairing_lines(false)).unwrap();
+            std::thread::sleep(Duration::from_millis(600));
+            std::mem::forget(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
+            drop(first);
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        assert!(lines.last().unwrap().ends_with(" was never heard: the wait ended first"), "{lines:?}");
+        let listener = local().unwrap();
+        let early = [0, 1].map(|_| std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap());
+        let lines = noted(Some(listener), |port| { drop(early); knock(("127.0.0.1", port), &pairing_lines(false)); });
+        assert!(lines.iter().any(|l| l.contains(" was heard after ")), "{lines:?}");
+    }
+
     /// How far a connection got: what was read of it, and what it was sent.
     #[test]
     fn what_was_written_is_counted() {

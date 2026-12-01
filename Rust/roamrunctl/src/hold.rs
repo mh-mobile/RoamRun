@@ -303,7 +303,7 @@ pub fn here(to: &str, name: Option<String>, sealed: bool) -> Result<String, Stri
                 match told.try_recv() {
                     Ok(Told::Code(digits)) => say(&format!("Code: {digits}")),
                     Ok(Told::Line(line)) => {
-                        came = came || (line.starts_with("a connection from ") && !line.contains(", turned away"));
+                        came = came || line.starts_with("a connection ");
                         say(&format!("Pairing: {line}"));
                         continue;
                     }
