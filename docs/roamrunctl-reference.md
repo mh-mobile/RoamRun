@@ -733,6 +733,10 @@ advertisement before exiting (observed on macOS; on Windows for Ctrl-C and closi
   the using machine on TCP 41830 and its dynamic pairing port. If `pair introduce` reports
   that the device's own advertisement was not seen, it may never have been paired before:
   complete a local pairing first.
+- **Either waits and no code comes:** both say on stderr each connection that comes to the
+  pairing's port, why one ended before a code was shown, and which were turned away as not from the
+  address awaited. With no connection said, none reached the command: look at the firewall, and at
+  the network between. The lines hold addresses, so read them before you post them.
 - **The code was rejected:** a pairing that did not complete is not kept. Retry with a
   fresh introduction and the newly displayed code. The remote waiting command may
   remain active for another attempt, as its output indicates.

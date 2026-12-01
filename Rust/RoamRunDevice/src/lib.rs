@@ -2124,7 +2124,7 @@ impl tokio::io::AsyncWrite for Counted {
 async fn accept_pairing(pairing: &RRPairing, show: &(impl Fn(&str) + Sync), note: &(impl Fn(&str) + Sync)) -> Result<(idevice::remote_pairing::PeerDevice, String), NotPaired> {
     let cancelled = || pairing.cancelled.load(Ordering::Relaxed);
     let mut failed = 0;
-    let mut came = 0;
+    let mut came: u32 = 0;
     note(&takes(&pairing.listener));
     loop {
         let (stream, from) = loop {
@@ -2134,23 +2134,29 @@ async fn accept_pairing(pairing: &RRPairing, show: &(impl Fn(&str) + Sync), note
                     tokio::time::sleep(TICK).await;
                     continue;
                 };
-                if !taken(from.ip(), pairing.only) { continue; }
                 break (stream, from);
             }
         };
-        came += 1;
+        came = came.saturating_add(1);
         let note = |line: &str| if came <= NOTED { note(line) };
+        let last = || if came == NOTED { note("more connections aren't logged") };
+        let awaited = taken(from.ip(), pairing.only);
         let from = match from.ip().to_canonical() {
             std::net::IpAddr::V4(ip) => format!("{ip}:{}", from.port()),
             std::net::IpAddr::V6(_) => from.to_string(),
         };
+        if !awaited {
+            note(&format!("a connection from {from}, turned away: only {} is answered", pairing.only.map(|only| only.to_string()).unwrap_or_default()));
+            last();
+            continue;
+        }
         note(&format!("a connection from {from}"));
         let count = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
         let stream = Counted { stream, count: count.clone() };
         let ended = |connected: Instant, why: &str| {
             note(&format!("{from} ended before a code was shown, after {:.1} s ({} bytes came, {} were sent): {why}",
                           connected.elapsed().as_secs_f64(), count.0.load(Ordering::Relaxed), count.1.load(Ordering::Relaxed)));
-            if came == NOTED { note("more connections that end so aren't logged"); }
+            last();
         };
         let mut file = pairing.file.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut host = PairableHost::new(RpPairingSocket::new_device(stream), pairing.info.clone());
@@ -2638,8 +2644,10 @@ mod tests {
     }
 
     /// Waits on `listener` while `device` acts with its port, until a code is shown or it returns; the lines noted.
-    fn noted(listener: Option<std::net::TcpListener>, device: impl FnOnce(u16) + Send) -> Vec<String> {
-        let (pairing, _) = listening("test", "Mac17,7", "test-host", listener, None).unwrap();
+    fn noted(listener: Option<std::net::TcpListener>, device: impl FnOnce(u16) + Send) -> Vec<String> { noted_for(listener, None, device) }
+
+    fn noted_for(listener: Option<std::net::TcpListener>, only: Option<std::net::IpAddr>, device: impl FnOnce(u16) + Send) -> Vec<String> {
+        let (pairing, _) = listening("test", "Mac17,7", "test-host", listener, only).unwrap();
         let port = pairing.listener.local_addr().unwrap().port();
         let lines = Mutex::new(Vec::new());
         std::thread::scope(|scope| {
@@ -2697,6 +2705,19 @@ mod tests {
         assert!(lines.last().unwrap().ends_with("(0 bytes came, 0 were sent): the wait was cancelled"), "{lines:?}");
     }
 
+    /// A connection from another address than the one awaited came all the same: the log has it, as turned away.
+    #[test]
+    fn a_connection_turned_away_is_noted() {
+        let lines = noted_for(local(), Some("192.0.2.1".parse().unwrap()), |port| {
+            for _ in 0..NOTED + 5 { knock(("127.0.0.1", port), &pairing_lines(false)); }
+        });
+        assert!(lines[1].starts_with("a connection from 127.0.0.1:") && lines[1].ends_with(", turned away: only 192.0.2.1 is answered"), "{lines:?}");
+        assert_eq!(lines.iter().filter(|l| l.contains("turned away")).count(), NOTED as usize);
+        assert_eq!(lines.last().unwrap(), "more connections aren't logged");
+        let lines = noted_for(local(), Some("127.0.0.1".parse().unwrap()), |port| knock(("127.0.0.1", port), &pairing_lines(false)));
+        assert!(lines.last().unwrap().ends_with("asked for a code: it is shown"), "{lines:?}");
+    }
+
     /// A network that knocks on every port doesn't fill the log.
     #[test]
     fn only_so_many_connections_are_noted() {
@@ -2704,7 +2725,7 @@ mod tests {
             for _ in 0..NOTED + 5 { knock(("127.0.0.1", port), &pairing_lines(true)); }
         });
         assert_eq!(lines.iter().filter(|l| l.contains("ended before a code")).count(), NOTED as usize);
-        assert_eq!(lines.last().unwrap(), "more connections that end so aren't logged");
+        assert_eq!(lines.last().unwrap(), "more connections aren't logged");
     }
 
     /// The device comes over IPv4 or IPv6, and the log says both are taken (lsof says "IPv6").

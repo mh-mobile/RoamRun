@@ -190,17 +190,21 @@ impl Pairing {
         Ok((Pairing(Box::into_raw(Box::new(pairing))), advert))
     }
 
-    /// Waits for a device to pair; `code` is given the six digits to show. The answer is JSON: {"ok":true,"udid":…,
+    /// Waits for a device to pair; `code` is given the six digits to show, and `note` lines for a log (they hold
+    /// addresses, never the code). The answer is JSON: {"ok":true,"udid":…,
     /// "name":…,"model":…,"pairing":…} (the pairing holds this side's private key), or {"ok":false,"error":…}.
-    pub fn accept(&self, mut code: impl FnMut(&str) + Send) -> String {
-        unsafe extern "C" fn shown<F: FnMut(&str)>(digits: *const c_char, context: *mut std::ffi::c_void) {
-            let show = unsafe { &mut *(context as *mut F) };
-            show(&unsafe { CStr::from_ptr(digits) }.to_string_lossy());
+    pub fn accept(&self, code: impl Fn(&str) + Sync, note: impl Fn(&str) + Sync) -> String {
+        struct Told<'a> { code: &'a (dyn Fn(&str) + Sync), note: &'a (dyn Fn(&str) + Sync) }
+        unsafe extern "C" fn code_shown(digits: *const c_char, context: *mut std::ffi::c_void) {
+            let told = unsafe { &*(context as *const Told) };
+            (told.code)(&unsafe { CStr::from_ptr(digits) }.to_string_lossy());
         }
-        fn with<F: FnMut(&str)>(pairing: *mut RRPairing, code: &mut F) -> *mut c_char {
-            unsafe { rr_pairing_accept(pairing, Some(shown::<F>), None, code as *mut F as *mut std::ffi::c_void) }
+        unsafe extern "C" fn noted(line: *const c_char, context: *mut std::ffi::c_void) {
+            let told = unsafe { &*(context as *const Told) };
+            (told.note)(&unsafe { CStr::from_ptr(line) }.to_string_lossy());
         }
-        take(with(self.0, &mut code))
+        let told = Told { code: &code, note: &note };
+        take(unsafe { rr_pairing_accept(self.0, Some(code_shown), Some(noted), &told as *const Told as *mut std::ffi::c_void) })
     }
 
     /// Makes a running `accept` return. Any thread.
