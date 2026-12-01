@@ -26,6 +26,9 @@ final class DeviceMCP: @unchecked Sendable {
     /// The MCP versions spoken here: initialize answers the one asked for if it is one of them, else the newest.
     static let versions = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
 
+    /// What runs, not what the app on disk is by the time a client asks.
+    static let version = Bundle.app.versionText
+
     /// Where the app writes a look for this to read: the folder it keeps looks in (and takes an app to install from).
     private let looks: URL
     /// Whether `install` is offered, from a path on this Mac: over stdio, not to a caller elsewhere.
@@ -182,7 +185,7 @@ final class DeviceMCP: @unchecked Sendable {
                 "capabilities": ["tools": [String: Any]()],
                 "serverInfo": [
                     "name": "roamrun",
-                    "version": Bundle.app.versionText
+                    "version": Self.version
                 ],
                 "instructions": publish == nil ? Self.instructions : Self.otaInstructions])
         case "ping":

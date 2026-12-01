@@ -280,6 +280,9 @@ enum CLI {
                 else { fail("no device named \(shellName(name)). " + names(profiles)) }
                 targets = [p]
             }
+            if args[0] == "mcp" {
+                _ = DeviceMCP.version // now: the app may be updated while this serves
+            }
             switch args[0] {
             case "devices":
                 // An option that belongs to another form isn't dropped in silence.
