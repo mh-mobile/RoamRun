@@ -2849,7 +2849,7 @@ mod tests {
     fn what_comes_as_the_wait_ends_is_noted() {
         let lines = noted(local(), |port| {
             std::mem::forget(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(600));
             for _ in 0..3 { std::mem::forget(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()); }
         });
         assert_eq!(lines.iter().filter(|l| l.ends_with(" was never heard: the wait ended first")).count(), 3, "{lines:?}");

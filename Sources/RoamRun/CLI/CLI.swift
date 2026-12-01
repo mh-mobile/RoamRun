@@ -1111,7 +1111,7 @@ enum CLI {
     }
 
     static func fail(_ message: String) -> Never {
-        FileHandle.standardError.write(Data("roamrun: \(message)\n".utf8))
+        note("roamrun: \(message)")
         exit(2)
     }
 }
