@@ -222,6 +222,95 @@ const checks = {
     await page.evaluate(() => __says({ type: "status", text: "the connection to the device is gone (x): start view again, with the device connected" }));
     assert.match(await page.getAttribute("#state", "class"), /\bdown\b/);
   },
+
+  async "a right click sends nothing to the device, and opens no menu over the picture"(page) {
+    await shown(page);
+    await page.locator("#screen").click({ button: "right" });
+    assert.deepEqual((await page.evaluate(() => __sent())).filter((m) => ["tap", "swipe", "pinch"].includes(m.type)), []);
+    // A menu would take the release of a Control-click on a Mac: the finger would stay down.
+    assert.equal(await page.evaluate(() => $("screen").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))), false);
+  },
+
+  async "a press begun before the interface turns sends nothing when it lifts"(page) {
+    await shown(page);
+    const box = await page.locator("#screen").boundingBox();
+    await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.evaluate(() => __says({ type: "counts", way: 3 }));
+    await page.mouse.up();
+    assert.deepEqual((await page.evaluate(() => __sent())).filter((m) => ["tap", "swipe", "pinch"].includes(m.type)), []);
+  },
+
+  async "Type: what replaces the field's whole text (select all) goes whole, typed, inserted (as a paste is) or composed"(page) {
+    await page.click("#keyboard");
+    await page.press("#typing", "ControlOrMeta+a");
+    await page.keyboard.type("hi");
+    await page.press("#typing", "ControlOrMeta+a");
+    await page.keyboard.insertText("world");
+    await page.press("#typing", "ControlOrMeta+a");
+    const ime = await page.context().newCDPSession(page);
+    await ime.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
+    await ime.send("Input.insertText", { text: "日本" });
+    const inputs = (await page.evaluate(() => __sent())).filter((m) => ["type", "paste"].includes(m.type));
+    assert.deepEqual(inputs.map((m) => [m.type, m.text]), [["type", "h"], ["type", "i"], ["type", "world"], ["paste", "日本"]]);
+  },
+
+  async "Sound can be turned on again once a new connection's hello says there is sound"(page) {
+    await page.evaluate(() => __says({ type: "hello", sound: "decoded on macOS only" }));
+    assert.equal(await page.isDisabled("#sound"), true);
+    await page.evaluate(() => __closes(1006));
+    await page.clock.runFor(1100);
+    await page.evaluate(() => __says({ type: "hello", sound: true }));
+    assert.equal(await page.isDisabled("#sound"), false);
+  },
+
+  async "Sound turned on, off and on while the browser starts its audio leaves one connection for it, and none once off"(page) {
+    await page.evaluate(() => {
+      window.__resumes = [];
+      window.AudioContext = class { resume() { return new Promise((resolve) => __resumes.push(resolve)); } };
+    });
+    const open = () => page.evaluate(() => __sockets.slice(1).filter((s) => s.readyState === WebSocket.OPEN).length);
+    for (let i = 0; i < 3; i++) await page.click("#sound");
+    await page.evaluate(() => __resumes.forEach((resolve) => resolve()));
+    await page.clock.runFor(10);
+    assert.equal(await open(), 1);
+    await page.click("#sound");
+    assert.equal(await open(), 0);
+  },
+
+  async "the sound's connection is opened again when it says nothing for 5 s, while the picture's goes on, and not once off"(page) {
+    await shown(page, 0);
+    await page.evaluate(() => { window.AudioContext = class { resume() { return Promise.resolve(); } }; });
+    await page.click("#sound");
+    await page.clock.runFor(10);
+    await page.evaluate(() => __says({ type: "hello", sound: true }, 1));
+    // The server's counts come each second on both connections, sound or none: kept while they come.
+    for (let i = 0; i < 10; i++) { await page.evaluate(() => { __says({ type: "counts" }, 0); __says({ type: "counts" }, 1); }); await page.clock.runFor(1000); }
+    assert.equal(await page.evaluate(() => __sockets.length), 2);
+    // Then on the picture's alone.
+    for (let i = 0; i < 7; i++) { await page.evaluate(() => __says({ type: "counts" }, 0)); await page.clock.runFor(1000); }
+    assert.match(await page.getAttribute("#state", "class"), /\blive\b/);
+    assert.equal(await page.evaluate(() => __sockets.length), 3);
+    assert.equal(await page.evaluate(() => __sockets[1].readyState), 3);
+    assert.equal(await page.evaluate(() => __sockets[2].readyState), 1);
+    await page.click("#sound");
+    await page.clock.runFor(30000);
+    const sound = () => __sockets.filter((s) => s.sent.some((m) => m.includes('"only"')) && s.readyState !== 3).length;
+    assert.equal(await page.evaluate(sound), 0);
+  },
+
+  async "in full screen the controls stay inside the window, on a phone and on a narrow desktop"(page) {
+    const outside = () => page.evaluate(() => [...document.querySelectorAll("nav button")].map((b) => b.getBoundingClientRect()).filter((r) => r.width && (r.left < 0 || r.right > innerWidth)).length);
+    for (const width of [400, 800]) {
+      await page.setViewportSize({ width, height: 700 });
+      assert.equal(await outside(), 0, `${width} px, not full screen`);
+      await page.click("#full");
+      await page.waitForFunction(() => document.fullscreenElement && document.body.classList.contains("filled"));
+      assert.equal(await outside(), 0, `${width} px`);
+      await page.click("#full");
+      await page.waitForFunction(() => !document.fullscreenElement && !document.body.classList.contains("filled"));
+    }
+  },
 };
 
 (async () => {
