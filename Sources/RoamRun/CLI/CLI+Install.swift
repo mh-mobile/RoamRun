@@ -385,6 +385,14 @@ extension CLI {
         guard let s = appTarget(in: targets, scheme: chosen), let dir = s["TARGET_BUILD_DIR"],
               let wrapper = s["WRAPPER_NAME"]
         else {
+            let apps = appCandidates(in: targets).compactMap {
+                $0["TARGET_NAME"]
+            }
+            if apps.count > 1 {
+                stop(
+                    "built, but \(chosen) builds more than one app (\(apps.joined(separator: ", "))) and none is named as it is — pass --scheme with a scheme named after the app's target"
+                )
+            }
             stop(
                 "built, but couldn't find the .app in the build settings (\(firstLine(settings.err) ?? "no app target"))"
             )
@@ -409,8 +417,16 @@ extension CLI {
     }
 
     /// The target `run` installs: an application (not an App Clip, extension or
-    /// watch app), the scheme's own target first.
+    /// watch app), the one named as the scheme is, else the only one.
     nonisolated static func appTarget(in targets: [[String: Any]], scheme: String) -> [String: String]? {
+        let pool = appCandidates(in: targets)
+        return pool.first {
+            $0["TARGET_NAME"] == scheme
+        } ?? (pool.count == 1 ? pool.first : nil)
+    }
+
+    /// The scheme's applications, App Clips only where there is no other.
+    nonisolated static func appCandidates(in targets: [[String: Any]]) -> [[String: String]] {
         let apps = targets.compactMap {
             $0["buildSettings"] as? [String: String]
         }
@@ -420,10 +436,7 @@ extension CLI {
         let real = apps.filter {
             $0["PRODUCT_TYPE"] == "com.apple.product-type.application"
         }
-        let pool = real.isEmpty ? apps : real
-        return pool.first {
-            $0["TARGET_NAME"] == scheme
-        } ?? pool.first
+        return real.isEmpty ? apps : real
     }
 
     private static func firstLine(_ s: String) -> String? {

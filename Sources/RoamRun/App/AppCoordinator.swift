@@ -344,9 +344,9 @@ final class AppCoordinator: ObservableObject {
         guard Snapshot.fakeProfiles == nil else { return }
         let written = store.written
         guard written != listWritten else { return }
-        listWritten = written
         let disk = store.load()
-        guard !store.unreadable else { return }
+        guard !store.unreadable else { return } // read again next time: making it readable leaves its date
+        listWritten = written
         let taken = Self.takenIn(disk: disk, saved: savedProfiles, mine: profiles)
         savedProfiles = taken.base
         guard !taken.new.isEmpty || !taken.changed.isEmpty else { return }
@@ -485,18 +485,12 @@ final class AppCoordinator: ObservableObject {
         let ip = provider == .manual ? manualIP.trimmingCharacters(in: .whitespaces) : (meshDevice?.ipv4 ?? "")
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let displayName = trimmed.isEmpty ? captured.shortHost : trimmed
-        // Same checks as the sheet, here too: two profiles for one device would collide.
-        // By UDID when remotepairingd knows the advert (instance names rotate), else the exact advert.
         let udid = advertUDIDs[captured.instanceName]
         guard !ip.isEmpty else { return .refused("Choose its VPN address.") }
-        // Against what the CLI saved meanwhile too: the save would keep both under one name.
-        if let problem = store.known(with: profiles).nameProblem(displayName) {
+        if let problem = Self.addRefusal(name: displayName, ip: ip, instanceName: captured.instanceName, udid: udid,
+                                         mine: profiles, store: store)
+        {
             return .refused(problem)
-        }
-        if let same = profiles.first(where: { $0.providerIP == ip || $0.instanceName == captured.instanceName
-                || (udid != nil && $0.udid?.caseInsensitiveCompare(udid!) == .orderedSame)
-        }) {
-            return .refused("This device is already saved as “\(same.displayName)”.")
         }
         var profile = DeviceProfile(
             displayName: displayName,
@@ -514,6 +508,23 @@ final class AppCoordinator: ObservableObject {
         profile.udid = udid
         save(new: profile)
         return .added(profile.id)
+    }
+
+    /// Same checks as the sheet, here too: two profiles for one device, or one name, would collide.
+    /// Against what the CLI saved since the list was last read too: the save would keep both.
+    /// By UDID when remotepairingd knows the advert (instance names rotate), else the exact advert.
+    nonisolated static func addRefusal(name: String, ip: String, instanceName: String, udid: String?,
+                                       mine: [DeviceProfile], store: ProfileStore) -> String?
+    {
+        let known = store.known(with: mine)
+        if let problem = known.nameProblem(name) {
+            return problem
+        }
+        guard let same = known.first(where: {
+            $0.providerIP == ip || $0.instanceName == instanceName
+                || (udid != nil && $0.udid?.caseInsensitiveCompare(udid!) == .orderedSame)
+        }) else { return nil }
+        return "This device is already saved as “\(same.displayName)”."
     }
 
     @discardableResult

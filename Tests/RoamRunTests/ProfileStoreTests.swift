@@ -4,6 +4,26 @@ import Testing
 
 // MARK: - Device names
 
+@Test func addDeviceRefusesADeviceTheCLISavedSinceTheListWasRead() throws {
+    let dir = scratchDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let app = ProfileStore(directory: dir)
+    let mine = app.load()
+    var cli = profile("CLI Phone")
+    cli.providerIP = "100.64.0.10"
+    cli.instanceName = "6BF40D22-D414-41D0-BE80-7567AE75B2BC"
+    try #require(ProfileStore(directory: dir).save(base: [], wanted: [cli]) != nil)
+    let refusal = { (ip: String, instance: String, udid: String?) in
+        AppCoordinator.addRefusal(name: "App Phone", ip: ip, instanceName: instance, udid: udid,
+                                  mine: mine, store: app)
+    }
+    #expect(refusal(cli.providerIP, "other", nil) == "This device is already saved as “CLI Phone”.")
+    #expect(refusal("100.64.0.11", cli.instanceName, nil) == "This device is already saved as “CLI Phone”.")
+    #expect(refusal("100.64.0.11", "other", nil) == nil)
+    #expect(AppCoordinator.addRefusal(name: "cli phone", ip: "100.64.0.11", instanceName: "other", udid: nil,
+                                      mine: mine, store: app) != nil)
+}
+
 @Test func nameClashIgnoresCaseAndSurroundingSpaces() {
     let saved = [profile("iPhone")]
     #expect(saved.isNameTaken("iphone"))
@@ -296,4 +316,43 @@ import Testing
     let other = profile("iPad")
     let merged = ProfileStore.merge(base: [], wanted: [again], disk: [old, other])
     #expect(Set(merged.map(\.id)) == Set([again.id, other.id]))
+}
+
+@Test func malformedProfilesAreKeptAsideUnderANameNotTaken() throws {
+    let dir = scratchDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("profiles.json")
+    let damaged = Data(#"[{"displayName":"Recoverable iPhone","providerIP":"100.64.0.9","remotePairingPort":"invalid"}]"#
+        .utf8)
+    try damaged.write(to: file)
+    let second = Int(Date.now.timeIntervalSince1970)
+    for offset in 0 ... 5 {
+        try Data("older damaged contents".utf8).write(
+            to: dir.appendingPathComponent("profiles.json.unreadable-\(second + offset)")
+        )
+    }
+    let store = ProfileStore(directory: dir)
+    #expect(store.save(base: [], wanted: [profile("New")]) != nil)
+    let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+    #expect(files.contains {
+        (try? Data(contentsOf: $0)) == damaged
+    })
+}
+
+@Test func malformedProfilesThatCannotBeKeptAsideAreNotWrittenOver() throws {
+    let dir = scratchDir()
+    let fm = FileManager.default
+    defer {
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+        try? fm.removeItem(at: dir)
+    }
+    let damaged = Data(#"[{"displayName":"Recoverable iPhone","remotePairingPort":"invalid"}]"#.utf8)
+    try damaged.write(to: dir.appendingPathComponent("profiles.json"))
+    fm.createFile(atPath: dir.appendingPathComponent("profiles.lock").path, contents: nil)
+    try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path) // no copy can be made
+    let store = ProfileStore(directory: dir)
+    _ = store.load()
+    #expect(store.unreadable && store.keptUnreadable == nil)
+    #expect(store.save(base: [], wanted: [profile("New")]) == nil)
+    #expect(try Data(contentsOf: dir.appendingPathComponent("profiles.json")) == damaged)
 }

@@ -678,22 +678,39 @@ enum CLI {
         ["help", "--help", "-h"].contains(args[0])
             || args.indices.dropFirst().contains {
                 ["--help", "-h"]
-                    .contains(args[$0]) && args[$0 - 1] != "--arg" && !(textCommands.contains(args[0]) && $0 == 2)
+                    .contains(args[$0]) && args[$0 - 1] != "--arg" && $0 != textIndex(args)
             }
     }
 
     /// Commands whose word after the device's name is text for the device, whatever it starts
-    /// with: `roamrun type iPhone -1`, `roamrun paste iPhone --help`.
+    /// with: `roamrun type iPhone -1`, `roamrun paste --look 7 iPhone --help`.
     nonisolated static let textCommands: Set<String> = ["type", "paste"]
+
+    /// Where that text is: right after the first word that isn't an option or an option's value.
+    nonisolated static func textIndex(_ args: [String]) -> Int? {
+        guard textCommands.contains(args[0]), let spec = specs[args[0]] else { return nil }
+        var i = 1
+        while i < args.count {
+            if spec.options.contains(args[i] + "=") {
+                i += 2
+            } else if args[i].hasPrefix("-") {
+                i += 1
+            } else {
+                return i + 1 < args.count ? i + 1 : nil
+            }
+        }
+        return nil
+    }
 
     /// Too few words is left to each command (its message lists the saved devices).
     nonisolated static func parse(_ args: [String]) -> Result<Parsed, ArgumentError> {
         guard let spec = specs[args[0]] else { return .success(Parsed()) }
         var p = Parsed()
+        let text = textIndex(args)
         var i = 1
         while i < args.count {
             let a = args[i]
-            if textCommands.contains(args[0]), i == 2, p.words.count == 1 {
+            if i == text {
                 p.words.append(a)
                 i += 1
                 continue

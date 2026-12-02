@@ -322,6 +322,12 @@ extension CLI {
         }
     }
 
+    /// Whether doctor fails without Tailscale for this device: one entered by IP (another mesh VPN)
+    /// doesn't use it, one not checked or on this Wi‑Fi doesn't need it now (Xcode reaches it directly).
+    nonisolated static func tailscaleNeeded(_ p: DeviceProfile, live: StatusFile.Entry?, checkAll: Bool) -> Bool {
+        p.providerID == MeshProvider.tailscale.rawValue && (checkAll || live != nil) && live?.kind != .local
+    }
+
     /// Unless checkAll, devices whose bridge is off are skipped: an unused device
     /// isn't a problem to report.
     static func doctor(_ profiles: [DeviceProfile], json: Bool, checkAll: Bool) async -> Bool {
@@ -401,18 +407,25 @@ extension CLI {
             peers = try cli.listDevices()
             check(true, "Tailscale is running (\(peers.count) peers)")
         } catch {
-            // Devices entered by IP (another mesh VPN) don't need Tailscale.
+            let fix = if case TailscaleClientError.cliNotFound = error {
+                "Install Tailscale, or set its CLI path in RoamRun (Open RoamRun › ⚙ Settings)."
+            } else {
+                "Open Tailscale on this Mac: signed in and connected."
+            }
             if profiles.contains(where: {
-                viaTailscale($0) && (checkAll || live[$0.id] != nil)
+                tailscaleNeeded($0, live: live[$0.id], checkAll: checkAll)
             }) {
-                check(
-                    false,
-                    "Tailscale: \(error.localizedDescription)",
-                    fix: "Install Tailscale and sign in, or set its CLI path in RoamRun (Open RoamRun › ⚙ Settings)."
-                )
+                check(false, "Tailscale: \(error.localizedDescription)", fix: fix)
                 return finish()
             }
-            note("Tailscale not checked (no device uses it)")
+            if profiles.contains(where: {
+                viaTailscale($0) && live[$0.id]?.kind == .local
+            }) {
+                // Not needed while on this Wi‑Fi, but again when the device leaves it.
+                check(false, "Tailscale: \(error.localizedDescription)", fix: fix, warnOnly: true)
+            } else {
+                note("Tailscale not checked (no device uses it)")
+            }
         }
 
         if profiles.isEmpty {
