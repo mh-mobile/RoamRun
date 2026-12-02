@@ -62,6 +62,10 @@ final class DeviceControlKey: @unchecked Sendable {
                 return key
             } catch {
                 refused = last == errSecInteractionNotAllowed ? nil : error
+                // In the words of a call stopped: the session isn't refused, it reads again on its next try.
+                if !make, last == errSecInteractionNotAllowed {
+                    throw DeviceSession.Failure.message("\(DeviceSession.stopped) \(error)")
+                }
                 throw error
             }
         }

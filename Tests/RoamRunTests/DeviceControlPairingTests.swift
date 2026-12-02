@@ -6,6 +6,23 @@ import DeviceControl
 import os
 import ImageIO
 
+/// A Keychain locked when a connection is made doesn't make the pairing one to be made again:
+/// the session is tried again once it opens.
+@Test func aLockedKeychainLeavesTheSessionToBeTriedAgain() {
+    let key = DeviceControlKey(read: {
+        (errSecInteractionNotAllowed, nil)
+    }, add: { _ in
+        errSecAuthFailed
+    })
+    let session = DeviceSession(ip: "127.0.0.1", port: 1, pairing: {
+        _ = try key.key(make: false)
+        return Data()
+    })
+    defer { session.close() }
+    #expect(throws: (any Error).self) { try session.connect() }
+    #expect(!session.isRefused)
+}
+
 /// A pairing that doesn't hold the device's key (made before it was kept) opens nothing, and
 /// reads as one only pairing again helps — at once, without a connection being tried.
 @Test func aPairingWithoutTheDeviceKeyIsNotUsed() throws {
