@@ -30,7 +30,7 @@ import ImageIO
     }
     let id = UUID()
     hub.update([.init(id: id, name: "iPhone", ip: "127.0.0.1", port: 1, udid: "UDID-1")])
-    try #require(previous.connectBegan.wait(timeout: .now() + 30) == .success) // a busy CI machine starts it late
+    try #require(previous.connectBegan.wait(timeout: .now() + 60) == .success) // CI, busy at the start, ran it after 10 s
     hub.update([.init(id: id, name: "iPhone", ip: "127.0.0.1", port: 2, udid: "UDID-1")])
     try #require(hub.session(of: id) === replacement && replacement.isOpen)
     #expect(previous.calls.contains("letGo"))
