@@ -492,7 +492,8 @@ connection goes, start view again. Sound comes only from a Mac.
   refused. Where `tailscale serve` doesn't serve the port (HTTPS not turned on for the tailnet, say)
   or doesn't answer within 20 s, view stops with what it printed (and takes off a port it did serve).
   The rest of `tailscale serve` is left as it is; at Ctrl-C that port alone is taken
-  off it (a view that is killed leaves it: `tailscale serve --https=<port> off`). A request handed
+  off it (a view that is killed leaves it: `tailscale serve --https=<port> off`), unless it was set
+  meanwhile to hand on elsewhere: then it is left too. A request handed
   on so says whose it is (`Tailscale-User-Login`), and is judged by `--allow` as that login; one
   without an allowed login is refused, even with the token. Tagged machines use the direct
   tailnet HTTP endpoint with `--allow tag:<name>`; Serve does not supply their login. All HTTPS

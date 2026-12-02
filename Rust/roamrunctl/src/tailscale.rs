@@ -277,6 +277,11 @@ pub fn serve_https_off(https: u16) -> Result<(), String> {
     run_within(&["serve", &format!("--https={https}"), "off"], SERVE_WITHIN).map(|_| ())
 }
 
+/// The same, only while the port still hands on to `target`: another's, set up there since, is left as it is.
+pub fn serve_https_off_if_ours(https: u16, target: &str) -> Result<(), String> {
+    if handed_to(&run_within(&["serve", "status", "--json"], SERVE_WITHIN)?, https, target)? { serve_https_off(https) } else { Ok(()) }
+}
+
 /// Who is at `ip`, with five seconds for Tailscale to say.
 pub fn whois(ip: IpAddr) -> Result<Whois, String> {
     let out = run_within(&["whois", "--json", &ip.to_string()], Duration::from_secs(5))?;
@@ -531,4 +536,41 @@ mod tests {
         assert_eq!(handed_to("{}", 8443, "http://127.0.0.1:5000"), Ok(false));
     }
 
+    /// At Ctrl-C, `--https`'s port is taken off only where it still hands on to view: by a `tailscale` that answers
+    /// with the port handed to 127.0.0.1:9999, in a test of its own process (PATH is the process's).
+    #[cfg(unix)]
+    #[test]
+    fn https_is_taken_off_only_while_it_is_views() {
+        use std::os::unix::fs::PermissionsExt;
+        const AS: &str = "ROAMRUNCTL_TEST_SERVE_TARGET";
+        if let Some(target) = std::env::var_os(AS) {
+            serve_https_off_if_ours(8443, target.to_str().unwrap()).unwrap();
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("roamrunctl-serve-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tailscale");
+        std::fs::write(&script, r##"#!/bin/sh
+printf '%s\n' "$*" >> "$ROAMRUNCTL_TEST_CALLS"
+if [ "$2" = status ]; then
+  printf '%s\n' '{"TCP":{"8443":{"HTTPS":true}},"Web":{"mac.tail.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9999"}}}}}'
+fi
+"##).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut paths = vec![dir.clone()];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        let path = std::env::join_paths(paths).unwrap();
+        let calls = |target: &str| {
+            let log = dir.join(format!("calls-{}", target.rsplit(':').next().unwrap()));
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tailscale::tests::https_is_taken_off_only_while_it_is_views", "--nocapture"])
+                .env(AS, target).env("PATH", &path).env("ROAMRUNCTL_TEST_CALLS", &log).status().unwrap();
+            assert!(status.success(), "{target}");
+            std::fs::read_to_string(log).unwrap()
+        };
+        let (another, ours) = (calls("http://127.0.0.1:5000"), calls("http://127.0.0.1:9999"));
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(another, "serve status --json\n");
+        assert_eq!(ours, "serve status --json\nserve --https=8443 off\n");
+    }
 }

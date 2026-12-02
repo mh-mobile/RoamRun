@@ -230,7 +230,7 @@ struct Hub {
     sound: Mutex<mpsc::Sender<Vec<u8>>>,
     mcp: Option<Mcp>,
     /// Agents' looks waiting for the next whole key frame.
-    waiting: Mutex<Vec<mpsc::Sender<Arc<Sent>>>>,
+    waiting: Mutex<Vec<Arc<mpsc::Sender<Arc<Sent>>>>>,
     /// Connections open, by the way they came and the address: on loopback, Serve's and this machine's are told apart.
     open: Mutex<std::collections::HashMap<(Route, IpAddr), usize>>,
     /// Whether the sound can be decoded here, once that is known: the page is told.
@@ -257,13 +257,15 @@ impl Hub {
     /// viewer that takes nothing stands in meanwhile, and the stream stops some seconds after, as after a page.
     fn keyframe(&self, within: Duration) -> Option<Arc<Sent>> {
         let (look, came) = mpsc::channel();
-        self.waiting.lock().unwrap_or_else(|e| e.into_inner()).push(look);
+        let look = Arc::new(look);
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner()).push(look.clone());
         let standing = Arc::new(Viewer::new(true));
         standing.out.lock().unwrap_or_else(|e| e.into_inner()).hears = false;
         self.viewers.lock().unwrap_or_else(|e| e.into_inner()).push(standing.clone());
         self.joined.notify_all();
         self.wanted.store(true, Ordering::Relaxed);
         let frame = came.recv_timeout(within).ok();
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner()).retain(|other| !Arc::ptr_eq(other, &look));
         self.viewers.lock().unwrap_or_else(|e| e.into_inner()).retain(|viewer| !Arc::ptr_eq(viewer, &standing));
         frame
     }
@@ -334,14 +336,15 @@ pub fn serve(options: Options) -> Result<String, String> {
         note!("roamrunctl: and on this machine at http://localhost:{port}/ (a secure page to any browser here), with the token");
     }
     // HTTPS, by Tailscale in front of the loopback listener: a secure page to any browser on the tailnet. Taken off
-    // `tailscale serve` again at Ctrl-C.
+    // `tailscale serve` again at Ctrl-C, where the port still hands on to view's listener.
     let mut forwarded = None;
     if let Some(https) = options.https {
         let proxy = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
-        crate::tailscale::serve_https(https, &format!("http://{}", proxy.local_addr().map_err(|e| e.to_string())?))?;
+        let target = format!("http://{}", proxy.local_addr().map_err(|e| e.to_string())?);
+        crate::tailscale::serve_https(https, &target)?;
         forwarded = Some(proxy);
         stop.then(move || {
-            if let Err(why) = crate::tailscale::serve_https_off(https) { note!("roamrunctl: port {https} not taken off tailscale serve ({why}): `tailscale serve --https={https} off`") }
+            if let Err(why) = crate::tailscale::serve_https_off_if_ours(https, &target) { note!("roamrunctl: port {https} not taken off tailscale serve ({why}): `tailscale serve --https={https} off`") }
         });
         hosts.extend(https_hosts(&names, https));
         note!("roamrunctl: and at https://{}:{https}/ for the same callers, by tailscale serve, with the token (taken off it at Ctrl-C)", names.first().map_or("this machine", String::as_str));
@@ -1565,6 +1568,29 @@ mod tests {
         let (mut stream, _) = ask(at, &UPGRADE.replace("\r\n\r\n", &format!("\r\n{login}\r\n")));
         hello(&mut stream, &"t".repeat(32));
         assert_eq!(first(&mut stream, 2)[0], 1);
+    }
+
+    /// A look that ran out of time stops waiting for a key frame: its own wait only.
+    #[test]
+    fn a_look_out_of_time_takes_its_own_wait_away_and_no_other() {
+        let (inputs, _) = mpsc::channel();
+        let (sound, _) = mpsc::channel();
+        let hub = Hub {
+            viewers: Mutex::new(Vec::new()), joined: Condvar::new(), wanted: Arc::new(AtomicBool::new(false)),
+            asked: AtomicU32::new(0), answered: AtomicU32::new(0), way: std::sync::atomic::AtomicU8::new(0),
+            began: Instant::now(), feedback: true, allowed: Vec::new(), token: None, hosts: Vec::new(),
+            own_ip: "127.0.0.1".parse().unwrap(), own_id: "fake".into(), whois: Box::new(|_| Err("not asked".into())),
+            inputs: Mutex::new(inputs), sound: Mutex::new(sound), mcp: None,
+            waiting: Mutex::new(Vec::new()), open: Mutex::new(Default::default()), can_hear: Mutex::new(None),
+        };
+        let other = Arc::new(mpsc::channel::<Arc<Sent>>().0);
+        hub.waiting.lock().unwrap().push(other.clone());
+        for _ in 0..3 {
+            assert!(hub.keyframe(Duration::from_millis(1)).is_none());
+        }
+        let waiting = hub.waiting.lock().unwrap();
+        assert!(waiting.len() == 1 && Arc::ptr_eq(&waiting[0], &other), "{} waiting", waiting.len());
+        assert!(hub.viewers.lock().unwrap().is_empty());
     }
 
 }
