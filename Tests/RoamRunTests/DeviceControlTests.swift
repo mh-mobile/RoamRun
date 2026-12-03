@@ -38,7 +38,10 @@ import ImageIO
     try #require(hub.session(of: id) === replacement && replacement.isOpen)
     #expect(previous.calls.contains("letGo"))
     release.signal()
-    try await Task.sleep(for: .seconds(1))
+    try #require(await eventually {
+        previous.calls.contains("connectEnded")
+    })
+    try await Task.sleep(for: .milliseconds(500)) // what the hub does once it returns
     #expect(reported.value == 0)
     #expect(hub.session(of: id) === replacement && replacement.isOpen)
 }

@@ -112,7 +112,7 @@ extension TimingSensitive.RelayOnLocalhost {
     let rig = Rig()
     defer { rig.done() }
     await rig.bridge.start(.manual)
-    let base = freeBase(in: 35_000 ... 35_500, count: 200)
+    let base = freeBase(in: 39_000 ... 39_600, count: 200) // above the bridges' bands (Ports), under the relays' own
     for offset in [0, 50, 100, 150] {
         rig.bridge.onTunnelPortDiscovered(base + UInt16(offset), localIP: "127.0.0.1")
     }
