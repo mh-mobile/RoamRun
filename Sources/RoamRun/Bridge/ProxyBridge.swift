@@ -1210,7 +1210,10 @@ final class ProxyBridge: ObservableObject {
                         let peers = await Blocking.run {
                             try? list()
                         } ?? []
-                        moved = HomeRule.newAddress(of: name, besides: ip, in: peers) != nil
+                        // Not where a peer still has its address: the name went to another device, it didn't move.
+                        moved = !peers.contains {
+                            $0.ips.contains(ip)
+                        } && HomeRule.newAddress(of: name, besides: ip, in: peers) != nil
                     }
                 }
                 guard moved, gen == generation, state.isActive, !phoneConnected, !tunnelCarriesTraffic

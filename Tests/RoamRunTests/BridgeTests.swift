@@ -149,6 +149,28 @@ extension TimingSensitive.RelayOnLocalhost {
     #expect(rig.bridge.status == .waiting && rig.bridge.profile.providerIP == "127.0.0.2")
 }
 
+/// The name given to another device while this one, renamed, keeps its address: it didn't move, it sleeps.
+@MainActor @Test func aWaitingBridgeStaysWhereItsAddressIsStillAPeers() async {
+    var p = inertProfile("iPhone")
+    p.providerHostName = "iphone"
+    let rig = Rig(p)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    rig.world.answering = ["127.0.0.2"] // its own port silent, asleep
+    rig.world.peers = [
+        MeshDevice(id: "1", name: "iphone-1", os: "iOS", ips: [p.providerIP], online: false),
+        MeshDevice(id: "2", name: "iphone", os: "iOS", ips: ["127.0.0.2"], online: true),
+    ]
+    for n in 1 ... 3 {
+        rig.world.now += 61
+        rig.bridge.tick()
+        #expect(await eventuallyOnMain {
+            rig.record.renewed == n
+        })
+    }
+    #expect(rig.bridge.status == .waiting && rig.bridge.profile.providerIP == p.providerIP)
+}
+
 @Test func bridgingIgnoresAnAdvertLearnedBeforeLeaving() {
     // Learned at home at t0, bridge went active at t0+20 after leaving: not proof of home.
     let seen = (instance: "HOME-ADVERT", at: t0)
