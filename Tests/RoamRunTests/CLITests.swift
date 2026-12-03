@@ -290,6 +290,15 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     }
     #expect(CLI.appTarget(in: targets, scheme: "MainApp (Staging)") == nil)
     #expect(CLI.appTarget(in: targets, scheme: "MainApp")?["TARGET_NAME"] == "MainApp")
+    // Two projects of a workspace, each with a target of the scheme's name: neither is guessed.
+    let twins = targets.map {
+        var t = $0
+        t["buildSettings"] = ($0["buildSettings"] as? [String: String] ?? [:]).merging(["TARGET_NAME": "App"]) {
+            $1
+        }
+        return t
+    }
+    #expect(CLI.appTarget(in: twins, scheme: "App") == nil)
     #expect(CLI.appCandidates(in: targets).compactMap {
         $0["TARGET_NAME"]
     } == ["Companion", "MainApp"])
@@ -301,6 +310,9 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(CLI.fileSafe(blue.displayName) == CLI.fileSafe(red.displayName))
     #expect(CLI.detachedLog(blue) != CLI.detachedLog(red))
     #expect(CLI.detachedLog(blue).lastPathComponent == "iPhone _-\(blue.id.uuidString.prefix(8)).log")
+    // A long name: its file still fits in a name's 255 bytes, `.1` of the previous run's too.
+    let long = profile(String(repeating: "é", count: 200))
+    #expect(CLI.detachedLog(long).lastPathComponent.utf8.count + 2 <= 255)
 }
 
 @Test func textAfterTheNameIsLiteralWhereverTheOptionsAre() throws {
@@ -308,6 +320,7 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(ordinary.words == ["phone", "hello"] && ordinary.values["--look"] == "7")
     let trailing = try CLI.parse(["paste", "phone", "--help", "--look", "7"]).get()
     #expect(trailing.words == ["phone", "--help"] && trailing.values["--look"] == "7")
+    #expect(CLI.wantsHelp(["paste", "--look", "7", "phone", "--arg", "--help"])) // `--arg` as the text, then help
     for leading in [["paste", "--look", "7", "phone", "--help"], ["type", "--look=7", "phone", "-h"]] {
         #expect(!CLI.wantsHelp(leading))
         let parsed = try CLI.parse(leading).get()

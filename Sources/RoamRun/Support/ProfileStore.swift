@@ -30,7 +30,7 @@ final class ProfileStore {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    /// Set when profiles.json couldn't be read and was kept aside under this name.
+    /// Set when profiles.json couldn't be read in full and was kept aside under this name, as of the last load.
     private(set) var keptUnreadable: URL?
     /// profiles.json is there but couldn't be read at all (permissions, I/O), or was malformed
     /// and couldn't be copied aside, as of the last load. Nothing may be written then: the
@@ -39,6 +39,7 @@ final class ProfileStore {
 
     func load() -> [DeviceProfile] {
         unreadable = false
+        keptUnreadable = nil
         let data: Data
         do { data = try Data(contentsOf: url) }
         catch CocoaError.fileReadNoSuchFile { return [] }

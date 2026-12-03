@@ -410,7 +410,7 @@ extension CLI {
             let fix = if case TailscaleClientError.cliNotFound = error {
                 "Install Tailscale, or set its CLI path in RoamRun (Open RoamRun › ⚙ Settings)."
             } else {
-                "Open Tailscale on this Mac: signed in and connected."
+                "Open Tailscale on this Mac: signed in and connected. Homebrew's: `sudo brew services start tailscale`, then `sudo tailscale up`."
             }
             if profiles.contains(where: {
                 tailscaleNeeded($0, live: live[$0.id], checkAll: checkAll)

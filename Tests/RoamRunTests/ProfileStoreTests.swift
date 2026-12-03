@@ -22,6 +22,12 @@ import Testing
     #expect(refusal("100.64.0.11", "other", nil) == nil)
     #expect(AppCoordinator.addRefusal(name: "cli phone", ip: "100.64.0.11", instanceName: "other", udid: nil,
                                       mine: mine, store: app) != nil)
+    // One this app has, moved by `roamrun up` since to an address it hasn't seen.
+    var moved = cli
+    moved.providerIP = "100.64.0.12"
+    try #require(ProfileStore(directory: dir).save(base: [cli], wanted: [moved]) != nil)
+    #expect(AppCoordinator.addRefusal(name: "App Phone", ip: moved.providerIP, instanceName: "other", udid: nil,
+                                      mine: [cli], store: app) == "This device is already saved as “CLI Phone”.")
 }
 
 @Test func nameClashIgnoresCaseAndSurroundingSpaces() {
@@ -337,6 +343,8 @@ import Testing
     #expect(files.contains {
         (try? Data(contentsOf: $0)) == damaged
     })
+    // Written whole since: read whole (the app takes a list read so as what its next save starts from).
+    #expect(store.load().map(\.displayName) == ["New"] && store.keptUnreadable == nil)
 }
 
 @Test func malformedProfilesThatCannotBeKeptAsideAreNotWrittenOver() throws {

@@ -345,7 +345,9 @@ final class AppCoordinator: ObservableObject {
         let written = store.written
         guard written != listWritten else { return }
         let disk = store.load()
-        guard !store.unreadable else { return } // read again next time: making it readable leaves its date
+        // Read again next time: making it readable leaves its date. Read in part, it isn't what the next save
+        // starts from: a device left out would be written back as this app last had it.
+        guard !store.unreadable, store.keptUnreadable == nil else { return }
         listWritten = written
         let taken = Self.takenIn(disk: disk, saved: savedProfiles, mine: profiles)
         savedProfiles = taken.base
@@ -516,7 +518,8 @@ final class AppCoordinator: ObservableObject {
     nonisolated static func addRefusal(name: String, ip: String, instanceName: String, udid: String?,
                                        mine: [DeviceProfile], store: ProfileStore) -> String?
     {
-        let known = store.known(with: mine)
+        // Each device as this app has it and as the file has it now (`roamrun up` may have moved it since).
+        let known = mine + store.load()
         if let problem = known.nameProblem(name) {
             return problem
         }
@@ -1783,7 +1786,7 @@ final class AppCoordinator: ObservableObject {
             return true
         }
         logStore.log("couldn't save the device list to \(ProfileStore.directory.path)")
-        launchWarning = Self.saveFailedWarning
+        launchWarning = store.unreadable ? Self.unreadableListWarning : Self.saveFailedWarning
         return false
     }
 

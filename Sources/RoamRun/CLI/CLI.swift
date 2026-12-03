@@ -675,10 +675,11 @@ enum CLI {
     /// `--help` anywhere, except as the value of `--arg` (`--arg -h` is for the app) and as the
     /// text to type or paste.
     nonisolated static func wantsHelp(_ args: [String]) -> Bool {
-        ["help", "--help", "-h"].contains(args[0])
+        let text = textIndex(args)
+        return ["help", "--help", "-h"].contains(args[0])
             || args.indices.dropFirst().contains {
                 ["--help", "-h"]
-                    .contains(args[$0]) && args[$0 - 1] != "--arg" && $0 != textIndex(args)
+                    .contains(args[$0]) && (args[$0 - 1] != "--arg" || $0 - 1 == text) && $0 != text
             }
     }
 

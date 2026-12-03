@@ -417,12 +417,16 @@ extension CLI {
     }
 
     /// The target `run` installs: an application (not an App Clip, extension or
-    /// watch app), the one named as the scheme is, else the only one.
+    /// watch app), the only one named as the scheme is (projects in a workspace may each have one), else the only one.
     nonisolated static func appTarget(in targets: [[String: Any]], scheme: String) -> [String: String]? {
         let pool = appCandidates(in: targets)
-        return pool.first {
+        let named = pool.filter {
             $0["TARGET_NAME"] == scheme
-        } ?? (pool.count == 1 ? pool.first : nil)
+        }
+        if named.count == 1 {
+            return named.first
+        }
+        return pool.count == 1 ? pool.first : nil
     }
 
     /// The scheme's applications, App Clips only where there is no other.

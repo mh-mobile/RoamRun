@@ -174,7 +174,12 @@ extension CLI {
     /// Where `up -d`'s bridge writes; the previous run's is kept beside it as `.log.1`. The id's
     /// start keeps apart names fileSafe makes alike ("iPhone 🔵", "iPhone 🔴").
     static func detachedLog(_ profile: DeviceProfile) -> URL {
-        let safeName = fileSafe(profile.displayName), id = profile.id.uuidString
+        // Short of a file name's 255 bytes, with the id and `.log.1`.
+        var safeName = fileSafe(profile.displayName)
+        while safeName.decomposedStringWithCanonicalMapping.utf8.count > 200 { // as the file system keeps it
+            safeName.removeLast()
+        }
+        let id = profile.id.uuidString
         return FileManager.default
             .homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/RoamRun", isDirectory: true)
