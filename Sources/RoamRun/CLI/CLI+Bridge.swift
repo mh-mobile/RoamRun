@@ -175,10 +175,11 @@ extension CLI {
     /// start keeps apart names fileSafe makes alike ("iPhone 🔵", "iPhone 🔴").
     static func detachedLog(_ profile: DeviceProfile) -> URL {
         // Short of a file name's 255 bytes, with the id and `.log.1`.
-        var safeName = fileSafe(profile.displayName)
-        while safeName.decomposedStringWithCanonicalMapping.utf8.count > 200 { // as the file system keeps it
-            safeName.removeLast()
-        }
+        var bytes = 0 // as the file system keeps them: decomposed
+        let safeName = String(fileSafe(profile.displayName).prefix {
+            bytes += String($0).decomposedStringWithCanonicalMapping.utf8.count
+            return bytes <= 200
+        })
         let id = profile.id.uuidString
         return FileManager.default
             .homeDirectoryForCurrentUser

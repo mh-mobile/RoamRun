@@ -388,6 +388,14 @@ extension CLI {
             let apps = appCandidates(in: targets).compactMap {
                 $0["TARGET_NAME"]
             }
+            if apps.filter({
+                $0 == chosen
+            })
+            .count > 1 {
+                stop(
+                    "built, but \(chosen) builds more than one app with a target named \(chosen) (in several projects) — pass --scheme with a scheme that builds only the one to run"
+                )
+            }
             if apps.count > 1 {
                 stop(
                     "built, but \(chosen) builds more than one app (\(apps.joined(separator: ", "))) and none is named as it is — pass --scheme with a scheme named after the app's target"

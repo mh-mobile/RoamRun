@@ -915,17 +915,18 @@ final class AppCoordinator: ObservableObject {
         memories[id] = nil
         controlScans[id] = nil
         controlScanMisses[id] = nil
-        // Its pairing for device control goes with it, as the dialog says: added again, it is set up again.
-        if let p = profiles.first(where: {
+        let removed = profiles.first {
             $0.id == id
-        }) {
-            forgetControlPairing(p)
         }
         profiles.removeAll {
             $0.id == id
         }
         wasActiveIDs.remove(id)
-        persist()
+        // Its pairing for device control goes with it, as the dialog says: added again, it is set up again.
+        // Only once the list without it is saved: refused, it is back at the next start, and needs its pairing.
+        if persist(), let removed {
+            forgetControlPairing(removed)
+        }
     }
 
     // MARK: - Bridging
