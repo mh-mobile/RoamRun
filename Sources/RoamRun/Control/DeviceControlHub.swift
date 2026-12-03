@@ -1072,14 +1072,16 @@ final class DeviceControlHub: @unchecked Sendable {
             DispatchQueue.global(qos: .utility).async { [self] in
                 var failure: String?
                 do { try session.connect() } catch { failure = "\(error)" }
-                lock.withLock {
-                    guard held[id]?.session === session else { return } // replaced meanwhile
+                let current = lock.withLock {
+                    guard held[id]?.session === session else { return false }
                     let failures = failure == nil ? 0 : (held[id]?.failures ?? 0) + 1
                     held[id]?.connecting = false
                     held[id]?.failures = failures
                     held[id]?.nextTry = failure == nil ? .distantPast : Date()
                         .addingTimeInterval(Self.retryDelay(afterFailures: failures))
+                    return true
                 }
+                guard current else { return } // replaced meanwhile: what it met isn't the device's now
                 if let failure {
                     onUnreached?(id, failure)
                 } else {
