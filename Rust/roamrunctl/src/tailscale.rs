@@ -228,14 +228,15 @@ pub struct WhoisUser {
 /// Where HTTPS isn't turned on for the tailnet, `tailscale serve` says so on its output and may wait for it: it is
 /// held to SERVE_WITHIN, and the port is looked for in its status afterwards.
 /// Taken as served by this only where the port hands on to `target`: another's, set up meanwhile, is neither
-/// taken for it nor taken off.
-pub fn serve_https(https: u16, target: &str) -> Result<(), String> {
+/// taken for it nor taken off. Gives the port's part of the status as this left it, for `serve_https_off_as_left`.
+pub fn serve_https(https: u16, target: &str) -> Result<serde_json::Value, String> {
     serve_port_free(&run_within(&["serve", "status", "--json"], SERVE_WITHIN)?, https)?;
     let said = run_within(&["serve", "--bg", "--yes", &format!("--https={https}"), target], SERVE_WITHIN);
-    let ours = run_within(&["serve", "status", "--json"], SERVE_WITHIN).and_then(|out| handed_to(&out, https, target));
+    let status = run_within(&["serve", "status", "--json"], SERVE_WITHIN);
+    let ours = status.clone().and_then(|out| handed_to(&out, https, target));
     let need = "HTTPS certificates may need turning on for the tailnet (the admin console's DNS page)";
     match (said, ours) {
-        (Ok(_), Ok(true)) => Ok(()),
+        (Ok(_), Ok(true)) => at_port(&status?, https),
         (Ok(said), Ok(false)) => Err(format!("tailscale serve didn't serve port {https} for view{}; {need}", if said.trim().is_empty() { String::new() } else { format!(": {}", said.trim()) })),
         // Served, as serve said, and its status not readable: taken off, not left for the next start to find.
         (Ok(_), Err(why)) => { let _ = serve_https_off(https); Err(why) }
@@ -246,18 +247,24 @@ pub fn serve_https(https: u16, target: &str) -> Result<(), String> {
     }
 }
 
-/// Whether `tailscale serve status --json` has the port hand `/` on to `target`, and nothing else where it does (a
-/// name the machine had before may be listed at the port too, with what it served then).
+/// Whether `tailscale serve status --json` has the port hand on to `target` (each name it serves it at).
 fn handed_to(out: &str, https: u16, target: &str) -> Result<bool, String> {
     if !served(out, https)? { return Ok(false) }
     let status: serde_json::Value = serde_json::from_str(out).map_err(|e| unreadable("serve status", out, e))?;
     let suffix = format!(":{https}");
-    let mut views = status["Web"].as_object().into_iter().flatten()
-        .filter(|(at, _)| at.ends_with(&suffix))
-        .filter_map(|(_, site)| site["Handlers"].as_object())
-        .filter(|handlers| handlers.values().any(|h| h["Proxy"].as_str() == Some(target)))
-        .peekable();
-    Ok(views.peek().is_some() && views.all(|handlers| handlers.len() == 1 && handlers.get("/").is_some_and(|h| h["Proxy"].as_str() == Some(target))))
+    let ours = status["Web"].as_object().is_some_and(|web| web.iter().any(|(at, site)| {
+        at.ends_with(&suffix) && site["Handlers"].as_object().is_some_and(|handlers| handlers.values().any(|h| h["Proxy"].as_str() == Some(target)))
+    }));
+    Ok(ours)
+}
+
+/// The port's part of `tailscale serve status --json`: its TCP entry and what each name serves at it.
+fn at_port(out: &str, https: u16) -> Result<serde_json::Value, String> {
+    let status: serde_json::Value = serde_json::from_str(out).map_err(|e| unreadable("serve status", out, e))?;
+    let suffix = format!(":{https}");
+    let web: serde_json::Map<String, serde_json::Value> = status["Web"].as_object().into_iter().flatten()
+        .filter(|(at, _)| at.ends_with(&suffix)).map(|(at, site)| (at.clone(), site.clone())).collect();
+    Ok(serde_json::json!({ "TCP": status["TCP"][https.to_string()], "Web": web }))
 }
 
 /// How long `tailscale serve --bg` gets: it answers at once where it can serve.
@@ -280,10 +287,10 @@ pub fn serve_https_off(https: u16) -> Result<(), String> {
     run_within(&["serve", &format!("--https={https}"), "off"], SERVE_WITHIN).map(|_| ())
 }
 
-/// The same, only while the port still hands on to `target` alone: another's, set up there since, is left as it is
-/// (false).
-pub fn serve_https_off_if_ours(https: u16, target: &str) -> Result<bool, String> {
-    if handed_to(&run_within(&["serve", "status", "--json"], SERVE_WITHIN)?, https, target)? { serve_https_off(https).map(|_| true) } else { Ok(false) }
+/// The same, only while the port is as `serve_https` left it (`left`): anything set there since (another path,
+/// another app, the machine renamed) is left as it is, and false said. `off` takes the whole port.
+pub fn serve_https_off_as_left(https: u16, left: &serde_json::Value) -> Result<bool, String> {
+    if at_port(&run_within(&["serve", "status", "--json"], SERVE_WITHIN)?, https)? == *left { serve_https_off(https).map(|_| true) } else { Ok(false) }
 }
 
 /// Who is at `ip`, with five seconds for Tailscale to say.
@@ -538,18 +545,19 @@ mod tests {
         assert_eq!(handed_to(ours, 8443, "http://127.0.0.1:5001"), Ok(false));
         assert_eq!(handed_to(&ours.replace(":8443\"", ":443\""), 8443, "http://127.0.0.1:5000"), Ok(false));
         assert_eq!(handed_to("{}", 8443, "http://127.0.0.1:5000"), Ok(false));
-        // Another path added there meanwhile: no longer view's alone, and `off` would take that one too.
-        let shared = ours.replace(r#""/":{"Proxy":"http://127.0.0.1:5000"}"#, r#""/":{"Proxy":"http://127.0.0.1:5000"},"/x":{"Proxy":"http://127.0.0.1:7000"}"#);
-        assert_ne!(shared, ours);
-        assert_eq!(handed_to(&shared, 8443, "http://127.0.0.1:5000"), Ok(false));
-        assert_eq!(handed_to(&shared.replace(":7000", ":5000"), 8443, "http://127.0.0.1:5000"), Ok(false)); // even to view
-        // The machine's name before a rename still listed at the port, with what it served then: not view's to mind.
-        let renamed = ours.replace(r#""Web":{"#, r#""Web":{"old.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4000"}}},"#);
-        assert_ne!(renamed, ours);
-        assert_eq!(handed_to(&renamed, 8443, "http://127.0.0.1:5000"), Ok(true));
+        // The port as view left it, whatever else is served: anything set at the port since makes it another.
+        let left = at_port(ours, 8443).unwrap();
+        let elsewhere = ours.replace(r#""Web":{"#, r#""TCP2":{},"Web":{"m.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3000"}}},"#);
+        assert_eq!(at_port(&elsewhere, 8443).unwrap(), left);
+        let path = ours.replace(r#""/":{"Proxy":"http://127.0.0.1:5000"}"#, r#""/":{"Proxy":"http://127.0.0.1:5000"},"/x":{"Proxy":"http://127.0.0.1:7000"}"#);
+        let renamed = ours.replace(r#""Web":{"#, r#""Web":{"new.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7000"}}},"#);
+        for changed in [path, renamed, "{}".into()] {
+            assert_ne!(changed, ours);
+            assert_ne!(at_port(&changed, 8443).unwrap(), left, "{changed}");
+        }
     }
 
-    /// At Ctrl-C, `--https`'s port is taken off only where it still hands on to view: by a `tailscale` that answers
+    /// At Ctrl-C, `--https`'s port is taken off only where it is as view left it: by a `tailscale` that answers
     /// with the port handed to 127.0.0.1:9999, in a test of its own process (PATH is the process's).
     #[cfg(unix)]
     #[test]
@@ -557,7 +565,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         const AS: &str = "ROAMRUNCTL_TEST_SERVE_TARGET";
         if let Some(target) = std::env::var_os(AS) {
-            let _ = serve_https_off_if_ours(8443, target.to_str().unwrap()).unwrap();
+            let left = at_port(&format!(r#"{{"TCP":{{"8443":{{"HTTPS":true}}}},"Web":{{"mac.tail.ts.net:8443":{{"Handlers":{{"/":{{"Proxy":"{}"}}}}}}}}}}"#, target.to_str().unwrap()), 8443).unwrap();
+            let _ = serve_https_off_as_left(8443, &left).unwrap();
             return;
         }
         let dir = std::env::temp_dir().join(format!("roamrunctl-serve-off-{}", std::process::id()));

@@ -341,12 +341,12 @@ pub fn serve(options: Options) -> Result<String, String> {
     if let Some(https) = options.https {
         let proxy = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
         let target = format!("http://{}", proxy.local_addr().map_err(|e| e.to_string())?);
-        crate::tailscale::serve_https(https, &target)?;
+        let left = crate::tailscale::serve_https(https, &target)?;
         forwarded = Some(proxy);
         stop.then(move || {
-            match crate::tailscale::serve_https_off_if_ours(https, &target) {
+            match crate::tailscale::serve_https_off_as_left(https, &left) {
                 Ok(true) => {}
-                Ok(false) => note!("roamrunctl: port {https} left on tailscale serve: it serves more than view now, or another's (`tailscale serve status`)"),
+                Ok(false) => note!("roamrunctl: port {https} left on tailscale serve: it was set otherwise while view ran (`tailscale serve status`)"),
                 Err(why) => note!("roamrunctl: port {https} not taken off tailscale serve ({why}): `tailscale serve --https={https} off`"),
             }
         });
