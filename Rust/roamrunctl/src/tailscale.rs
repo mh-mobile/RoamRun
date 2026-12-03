@@ -246,16 +246,18 @@ pub fn serve_https(https: u16, target: &str) -> Result<(), String> {
     }
 }
 
-/// Whether `tailscale serve status --json` has the port hand `/` on to `target` and serve nothing else (at each name).
+/// Whether `tailscale serve status --json` has the port hand `/` on to `target`, and nothing else where it does (a
+/// name the machine had before may be listed at the port too, with what it served then).
 fn handed_to(out: &str, https: u16, target: &str) -> Result<bool, String> {
     if !served(out, https)? { return Ok(false) }
     let status: serde_json::Value = serde_json::from_str(out).map_err(|e| unreadable("serve status", out, e))?;
     let suffix = format!(":{https}");
-    let mut sites = status["Web"].as_object().into_iter().flatten().filter(|(at, _)| at.ends_with(&suffix)).peekable();
-    let only_view = |(_, site): (&String, &serde_json::Value)| site["Handlers"].as_object().is_some_and(|handlers| {
-        handlers.len() == 1 && handlers.get("/").is_some_and(|h| h["Proxy"].as_str() == Some(target))
-    });
-    Ok(sites.peek().is_some() && sites.all(only_view))
+    let mut views = status["Web"].as_object().into_iter().flatten()
+        .filter(|(at, _)| at.ends_with(&suffix))
+        .filter_map(|(_, site)| site["Handlers"].as_object())
+        .filter(|handlers| handlers.values().any(|h| h["Proxy"].as_str() == Some(target)))
+        .peekable();
+    Ok(views.peek().is_some() && views.all(|handlers| handlers.len() == 1 && handlers.get("/").is_some_and(|h| h["Proxy"].as_str() == Some(target))))
 }
 
 /// How long `tailscale serve --bg` gets: it answers at once where it can serve.
@@ -541,6 +543,10 @@ mod tests {
         assert_ne!(shared, ours);
         assert_eq!(handed_to(&shared, 8443, "http://127.0.0.1:5000"), Ok(false));
         assert_eq!(handed_to(&shared.replace(":7000", ":5000"), 8443, "http://127.0.0.1:5000"), Ok(false)); // even to view
+        // The machine's name before a rename still listed at the port, with what it served then: not view's to mind.
+        let renamed = ours.replace(r#""Web":{"#, r#""Web":{"old.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4000"}}},"#);
+        assert_ne!(renamed, ours);
+        assert_eq!(handed_to(&renamed, 8443, "http://127.0.0.1:5000"), Ok(true));
     }
 
     /// At Ctrl-C, `--https`'s port is taken off only where it still hands on to view: by a `tailscale` that answers
