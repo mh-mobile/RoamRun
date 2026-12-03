@@ -1,0 +1,11 @@
+name: An idea
+description: Something RoamRun could do, or do differently
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you are trying to do
+      description: The situation and what gets in the way today. A way to do it is welcome but not needed.
+    validations:
+      required: true

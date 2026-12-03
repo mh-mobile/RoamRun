@@ -1,0 +1,53 @@
+name: Something doesn't work
+description: A bridge, device control, an install, roamrunctl or the docs doing something other than they say
+labels: [bug]
+body:
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      options:
+        - Xcode / devicectl over the bridge
+        - Device control (look, tap, type) or the MCP server
+        - Installing over the air
+        - Pairing (Set Up, a far Mac, the Introducer app)
+        - roamrunctl, the GitHub Action or the Bitrise Step
+        - The docs
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: The steps that lead to it, and any message RoamRun or Xcode showed.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where the device was
+      options:
+        - On the Mac's own Wi-Fi
+        - On another Wi-Fi
+        - On cellular or a hotspot
+        - Not relevant
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: "`roamrun --version` (and `roamrunctl --version` if you used it), macOS, Xcode, the device and its iOS."
+      placeholder: |
+        RoamRun 0.14.0
+        macOS 27.1, Xcode 27.2
+        iPhone 17, iOS 27.2
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: roamrun doctor --json
+      description: Remove device identifiers, names and network addresses before you post it.
+      render: json

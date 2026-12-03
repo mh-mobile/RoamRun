@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security issue
+    url: https://github.com/mh-mobile/RoamRun/security/advisories/new
+    about: Report it privately, not in an issue.
+  - name: Problems seen so far, and what fixes them
+    url: https://github.com/mh-mobile/RoamRun/blob/main/docs/troubleshooting.md
+    about: Worth a look before opening an issue.

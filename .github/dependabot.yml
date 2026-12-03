@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # The workflows pin actions by commit; this raises the pins.
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: monthly
