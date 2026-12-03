@@ -236,6 +236,8 @@ pub fn serve_https(https: u16, target: &str) -> Result<serde_json::Value, String
     let ours = status.clone().and_then(|out| handed_to(&out, https, target));
     let need = "HTTPS certificates may need turning on for the tailnet (the admin console's DNS page)";
     match (said, ours) {
+        // Another path set at view's name meanwhile: `off` would take it too, so neither is taken.
+        (Ok(_), Ok(true)) if !handed_alone(&status.clone()?, https, target)? => Err(format!("port {https} was given another path too as view served it: left as it is (`tailscale serve status`)")),
         (Ok(_), Ok(true)) => at_port(&status?, https),
         (Ok(said), Ok(false)) => Err(format!("tailscale serve didn't serve port {https} for view{}; {need}", if said.trim().is_empty() { String::new() } else { format!(": {}", said.trim()) })),
         // Served, as serve said, and its status not readable: taken off, not left for the next start to find.
@@ -258,13 +260,27 @@ fn handed_to(out: &str, https: u16, target: &str) -> Result<bool, String> {
     Ok(ours)
 }
 
-/// The port's part of `tailscale serve status --json`: its TCP entry and what each name serves at it.
+/// Whether each name the port hands on to `target` at serves only `/` there (a name the machine had before may be
+/// listed at the port too, with what it served then).
+fn handed_alone(out: &str, https: u16, target: &str) -> Result<bool, String> {
+    let status: serde_json::Value = serde_json::from_str(out).map_err(|e| unreadable("serve status", out, e))?;
+    let suffix = format!(":{https}");
+    Ok(status["Web"].as_object().into_iter().flatten()
+        .filter(|(at, _)| at.ends_with(&suffix))
+        .filter_map(|(_, site)| site["Handlers"].as_object())
+        .filter(|handlers| handlers.values().any(|h| h["Proxy"].as_str() == Some(target)))
+        .all(|handlers| handlers.len() == 1 && handlers.contains_key("/")))
+}
+
+/// The port's part of `tailscale serve status --json`: its TCP entry, and what each name serves at it and lets
+/// Funnel reach.
 fn at_port(out: &str, https: u16) -> Result<serde_json::Value, String> {
     let status: serde_json::Value = serde_json::from_str(out).map_err(|e| unreadable("serve status", out, e))?;
     let suffix = format!(":{https}");
-    let web: serde_json::Map<String, serde_json::Value> = status["Web"].as_object().into_iter().flatten()
-        .filter(|(at, _)| at.ends_with(&suffix)).map(|(at, site)| (at.clone(), site.clone())).collect();
-    Ok(serde_json::json!({ "TCP": status["TCP"][https.to_string()], "Web": web }))
+    let of = |key: &str| -> serde_json::Map<String, serde_json::Value> {
+        status[key].as_object().into_iter().flatten().filter(|(at, _)| at.ends_with(&suffix)).map(|(at, v)| (at.clone(), v.clone())).collect()
+    };
+    Ok(serde_json::json!({ "TCP": status["TCP"][https.to_string()], "Web": of("Web"), "AllowFunnel": of("AllowFunnel") }))
 }
 
 /// How long `tailscale serve --bg` gets: it answers at once where it can serve.
@@ -551,7 +567,12 @@ mod tests {
         assert_eq!(at_port(&elsewhere, 8443).unwrap(), left);
         let path = ours.replace(r#""/":{"Proxy":"http://127.0.0.1:5000"}"#, r#""/":{"Proxy":"http://127.0.0.1:5000"},"/x":{"Proxy":"http://127.0.0.1:7000"}"#);
         let renamed = ours.replace(r#""Web":{"#, r#""Web":{"new.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7000"}}},"#);
-        for changed in [path, renamed, "{}".into()] {
+        let funnel = ours.replace(r#""Web":{"#, r#""AllowFunnel":{"m.example.ts.net:8443":true},"Web":{"#);
+        // A path set at view's name as it served: not view's alone; a name the machine had before: still view's.
+        assert_eq!(handed_alone(&path, 8443, "http://127.0.0.1:5000"), Ok(false));
+        assert_eq!(handed_alone(ours, 8443, "http://127.0.0.1:5000"), Ok(true));
+        assert_eq!(handed_alone(&ours.replace(r#""Web":{"#, r#""Web":{"old.example.ts.net:8443":{"Handlers":{"/x":{"Proxy":"http://127.0.0.1:4000"}}},"#), 8443, "http://127.0.0.1:5000"), Ok(true));
+        for changed in [path, renamed, funnel, "{}".into()] {
             assert_ne!(changed, ours);
             assert_ne!(at_port(&changed, 8443).unwrap(), left, "{changed}");
         }
