@@ -1064,12 +1064,17 @@ final class AppCoordinator: ObservableObject {
     }
 
     nonisolated private static func deviceTypes() -> [String: String] {
-        guard let devices = Proc.devicectl(["list", "devices"], timeout: 30)?["devices"] as? [[String: Any]]
-        else { return [:] }
+        deviceTypes(in: Proc.devicectl(["list", "devices"], timeout: 30))
+    }
+
+    /// Real devices' types (iPhone, iPad…) by UDID, from `devicectl list devices`' result.
+    nonisolated static func deviceTypes(in result: [String: Any]?) -> [String: String] {
         var types: [String: String] = [:]
-        for d in devices {
-            guard let h = d["hardwareProperties"] as? [String: Any], h["reality"] as? String == "physical",
-                  let u = h["udid"] as? String, let t = h["deviceType"] as? String else { continue }
+        for d in result?["devices"] as? [[String: Any]] ?? [] {
+            guard Proc.deviceField(d, "hardware", "fidelity", before: ("hardwareProperties", "reality")) == "physical",
+                  let u = Proc.deviceField(d, "hardware", "udid", before: ("hardwareProperties", "udid")),
+                  let t = Proc.deviceField(d, "hardware", "productFamily", before: ("hardwareProperties", "deviceType"))
+            else { continue }
             types[u.uppercased()] = t
         }
         return types
