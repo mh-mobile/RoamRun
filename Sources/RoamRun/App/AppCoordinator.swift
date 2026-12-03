@@ -892,6 +892,14 @@ final class AppCoordinator: ObservableObject {
     }
 
     func deleteProfile(_ id: UUID) {
+        // Saved in a list that can't be written now: it would be back at the next start, its bridge and pairing gone.
+        // (One just added and not saved, taken back, goes.)
+        if store.load().contains(where: {
+            $0.id == id
+        }), store.unreadable {
+            launchWarning = Self.unreadableListWarning
+            return
+        }
         if controlPairing?
             .device == id
         {
