@@ -171,13 +171,20 @@ extension CLI {
         turn = nil
     }
 
-    /// Where `up -d`'s bridge writes; the previous run's is kept beside it as `.log.1`.
-    private static func detachedLog(_ profile: DeviceProfile) -> URL {
-        let safeName = fileSafe(profile.displayName)
+    /// Where `up -d`'s bridge writes; the previous run's is kept beside it as `.log.1`. The id's
+    /// start keeps apart names fileSafe makes alike ("iPhone 🔵", "iPhone 🔴").
+    static func detachedLog(_ profile: DeviceProfile) -> URL {
+        // Short of a file name's 255 bytes, with the id and `.log.1`.
+        var bytes = 0 // as the file system keeps them: decomposed
+        let safeName = String(fileSafe(profile.displayName).prefix {
+            bytes += String($0).decomposedStringWithCanonicalMapping.utf8.count
+            return bytes <= 200
+        })
+        let id = profile.id.uuidString
         return FileManager.default
             .homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/RoamRun", isDirectory: true)
-            .appendingPathComponent("\(safeName.isEmpty ? profile.id.uuidString : safeName).log")
+            .appendingPathComponent("\(safeName.isEmpty ? id : "\(safeName)-\(id.prefix(8))").log")
     }
 
     /// The background bridge's stdout and stderr are its log file; one left running for weeks

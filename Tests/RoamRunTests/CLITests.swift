@@ -282,6 +282,67 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(CLI.appTarget(in: [], scheme: "App") == nil)
 }
 
+@Test func runDoesNotGuessBetweenAppsTheSchemeIsNotNamedFor() {
+    let targets: [[String: Any]] = ["Companion", "MainApp"].map { name in
+        ["buildSettings": ["WRAPPER_EXTENSION": "app", "PLATFORM_NAME": "iphoneos",
+                           "TARGET_NAME": name, "PRODUCT_TYPE": "com.apple.product-type.application",
+                           "WRAPPER_NAME": "\(name).app", "TARGET_BUILD_DIR": "/build"]]
+    }
+    #expect(CLI.appTarget(in: targets, scheme: "MainApp (Staging)") == nil)
+    #expect(CLI.appTarget(in: targets, scheme: "MainApp")?["TARGET_NAME"] == "MainApp")
+    // Two projects of a workspace, each with a target of the scheme's name: neither is guessed.
+    let twins = targets.map {
+        var t = $0
+        t["buildSettings"] = ($0["buildSettings"] as? [String: String] ?? [:]).merging(["TARGET_NAME": "App"]) {
+            $1
+        }
+        return t
+    }
+    #expect(CLI.appTarget(in: twins, scheme: "App") == nil)
+    #expect(CLI.appCandidates(in: targets).compactMap {
+        $0["TARGET_NAME"]
+    } == ["Companion", "MainApp"])
+}
+
+@MainActor @Test func backgroundLogsOfNamesMadeAlikeForFilesStayApart() {
+    let blue = profile("iPhone 🔵"), red = profile("iPhone 🔴")
+    #expect([blue].nameProblem(red.displayName) == nil)
+    #expect(CLI.fileSafe(blue.displayName) == CLI.fileSafe(red.displayName))
+    #expect(CLI.detachedLog(blue) != CLI.detachedLog(red))
+    #expect(CLI.detachedLog(blue).lastPathComponent == "iPhone _-\(blue.id.uuidString.prefix(8)).log")
+    // A long name: its file still fits in a name's 255 bytes, `.1` of the previous run's too.
+    let long = profile(String(repeating: "é", count: 200))
+    #expect(CLI.detachedLog(long).lastPathComponent.utf8.count + 2 <= 255)
+}
+
+@Test func textAfterTheNameIsLiteralWhereverTheOptionsAre() throws {
+    let ordinary = try CLI.parse(["paste", "--look", "7", "phone", "hello"]).get()
+    #expect(ordinary.words == ["phone", "hello"] && ordinary.values["--look"] == "7")
+    let trailing = try CLI.parse(["paste", "phone", "--help", "--look", "7"]).get()
+    #expect(trailing.words == ["phone", "--help"] && trailing.values["--look"] == "7")
+    #expect(CLI.wantsHelp(["paste", "--look", "7", "phone", "--arg", "--help"])) // `--arg` as the text, then help
+    for leading in [["paste", "--look", "7", "phone", "--help"], ["type", "--look=7", "phone", "-h"]] {
+        #expect(!CLI.wantsHelp(leading))
+        let parsed = try CLI.parse(leading).get()
+        #expect(parsed.words == ["phone", leading.last!] && parsed.values["--look"] == "7")
+    }
+    #expect(CLI.wantsHelp(["paste", "--look", "7", "--help", "phone", "x"]))
+}
+
+@Test func doctorNeedsTailscaleOnlyForADeviceOffThisWiFi() {
+    let entry = { (state: BridgeStatus) in
+        StatusFile.Entry(pid: 1, cli: true, udid: nil, status: state.title, detail: "", ready: false,
+                         tunnelPorts: [], updated: .now, state: state.rawValue)
+    }
+    let phone = profile("iPhone")
+    #expect(!CLI.tailscaleNeeded(phone, live: entry(.local), checkAll: false))
+    #expect(!CLI.tailscaleNeeded(phone, live: entry(.local), checkAll: true))
+    #expect(CLI.tailscaleNeeded(phone, live: entry(.ready), checkAll: false))
+    #expect(CLI.tailscaleNeeded(phone, live: nil, checkAll: true))
+    #expect(!CLI.tailscaleNeeded(phone, live: nil, checkAll: false))
+    #expect(!CLI.tailscaleNeeded(profile("iPad", provider: "manual"), live: entry(.ready), checkAll: false))
+}
+
 @Test func aStatusProbeGetsOnlyTheTimeTheWaitHasLeft() {
     let now = Date.now
     #expect(CLI.probeSeconds(by: nil, now: now) == 10) // no --wait: unchanged
