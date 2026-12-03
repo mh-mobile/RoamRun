@@ -636,7 +636,7 @@ final class AppCoordinator: ObservableObject {
         case .failure(let why): return .failure(why)
         case .success(let place) where place.isNew:
             guard save(new: place.profile) else {
-                deleteProfile(place.profile.id)
+                deleteProfile(place.profile.id, justAdded: true)
                 return .failure(unsaved)
             }
             return .success((place.profile, true))
@@ -749,7 +749,7 @@ final class AppCoordinator: ObservableObject {
                     do { sealedMark = try deviceControl.sealPairing(pairing, with: sealing, udid: saved.udid ?? udid)
                     } catch {
                         if isNew {
-                            deleteProfile(saved.id)
+                            deleteProfile(saved.id, justAdded: true)
                         } // added for this alone: not left behind without it
                         return .failure(.message("\(error)"))
                     }
@@ -891,14 +891,15 @@ final class AppCoordinator: ObservableObject {
         )
     }
 
-    func deleteProfile(_ id: UUID) {
-        // Saved in a list that can't be written now: it would be back at the next start, its bridge and pairing gone.
-        // (One just added and not saved, taken back, goes.)
-        if store.load().contains(where: {
-            $0.id == id
-        }), store.unreadable {
-            launchWarning = Self.unreadableListWarning
-            return
+    /// `justAdded`: one added a moment ago and taken back (its save or its pairing failed); it goes whatever the file is.
+    func deleteProfile(_ id: UUID, justAdded: Bool = false) {
+        // Not while the list can't be written: it would be back at the next start, its bridge and pairing gone.
+        if !justAdded {
+            _ = store.load()
+            if store.unreadable {
+                launchWarning = Self.unreadableListWarning
+                return
+            }
         }
         if controlPairing?
             .device == id
