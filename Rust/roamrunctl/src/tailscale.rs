@@ -228,14 +228,17 @@ pub struct WhoisUser {
 /// Where HTTPS isn't turned on for the tailnet, `tailscale serve` says so on its output and may wait for it: it is
 /// held to SERVE_WITHIN, and the port is looked for in its status afterwards.
 /// Taken as served by this only where the port hands on to `target`: another's, set up meanwhile, is neither
-/// taken for it nor taken off.
-pub fn serve_https(https: u16, target: &str) -> Result<(), String> {
+/// taken for it nor taken off. Gives the port's part of the status as this left it, for `serve_https_off_as_left`.
+pub fn serve_https(https: u16, target: &str) -> Result<serde_json::Value, String> {
     serve_port_free(&run_within(&["serve", "status", "--json"], SERVE_WITHIN)?, https)?;
     let said = run_within(&["serve", "--bg", "--yes", &format!("--https={https}"), target], SERVE_WITHIN);
-    let ours = run_within(&["serve", "status", "--json"], SERVE_WITHIN).and_then(|out| handed_to(&out, https, target));
+    let status = run_within(&["serve", "status", "--json"], SERVE_WITHIN);
+    let ours = status.clone().and_then(|out| handed_to(&out, https, target));
     let need = "HTTPS certificates may need turning on for the tailnet (the admin console's DNS page)";
     match (said, ours) {
-        (Ok(_), Ok(true)) => Ok(()),
+        // Another path set at view's name meanwhile: `off` would take it too, so neither is taken.
+        (Ok(_), Ok(true)) if !handed_alone(&status.clone()?, https, target)? => Err(format!("port {https} was given another path too as view served it: left as it is (`tailscale serve status`)")),
+        (Ok(_), Ok(true)) => at_port(&status?, https),
         (Ok(said), Ok(false)) => Err(format!("tailscale serve didn't serve port {https} for view{}; {need}", if said.trim().is_empty() { String::new() } else { format!(": {}", said.trim()) })),
         // Served, as serve said, and its status not readable: taken off, not left for the next start to find.
         (Ok(_), Err(why)) => { let _ = serve_https_off(https); Err(why) }
@@ -257,6 +260,29 @@ fn handed_to(out: &str, https: u16, target: &str) -> Result<bool, String> {
     Ok(ours)
 }
 
+/// Whether each name the port hands on to `target` at serves only `/` there (a name the machine had before may be
+/// listed at the port too, with what it served then).
+fn handed_alone(out: &str, https: u16, target: &str) -> Result<bool, String> {
+    let status: serde_json::Value = serde_json::from_str(out).map_err(|e| unreadable("serve status", out, e))?;
+    let suffix = format!(":{https}");
+    Ok(status["Web"].as_object().into_iter().flatten()
+        .filter(|(at, _)| at.ends_with(&suffix))
+        .filter_map(|(_, site)| site["Handlers"].as_object())
+        .filter(|handlers| handlers.values().any(|h| h["Proxy"].as_str() == Some(target)))
+        .all(|handlers| handlers.len() == 1 && handlers.contains_key("/")))
+}
+
+/// The port's part of `tailscale serve status --json`: its TCP entry, and what each name serves at it and lets
+/// Funnel reach.
+fn at_port(out: &str, https: u16) -> Result<serde_json::Value, String> {
+    let status: serde_json::Value = serde_json::from_str(out).map_err(|e| unreadable("serve status", out, e))?;
+    let suffix = format!(":{https}");
+    let of = |key: &str| -> serde_json::Map<String, serde_json::Value> {
+        status[key].as_object().into_iter().flatten().filter(|(at, _)| at.ends_with(&suffix)).map(|(at, v)| (at.clone(), v.clone())).collect()
+    };
+    Ok(serde_json::json!({ "TCP": status["TCP"][https.to_string()], "Web": of("Web"), "AllowFunnel": of("AllowFunnel") }))
+}
+
 /// How long `tailscale serve --bg` gets: it answers at once where it can serve.
 const SERVE_WITHIN: Duration = Duration::from_secs(20);
 
@@ -275,6 +301,12 @@ fn served(out: &str, https: u16) -> Result<bool, String> {
 /// That HTTPS port no longer served; the rest of `tailscale serve` as it is. Bounded: Ctrl-C waits on it.
 pub fn serve_https_off(https: u16) -> Result<(), String> {
     run_within(&["serve", &format!("--https={https}"), "off"], SERVE_WITHIN).map(|_| ())
+}
+
+/// The same, only while the port is as `serve_https` left it (`left`): anything set there since (another path,
+/// another app, the machine renamed) is left as it is, and false said. `off` takes the whole port.
+pub fn serve_https_off_as_left(https: u16, left: &serde_json::Value) -> Result<bool, String> {
+    if at_port(&run_within(&["serve", "status", "--json"], SERVE_WITHIN)?, https)? == *left { serve_https_off(https).map(|_| true) } else { Ok(false) }
 }
 
 /// Who is at `ip`, with five seconds for Tailscale to say.
@@ -529,6 +561,59 @@ mod tests {
         assert_eq!(handed_to(ours, 8443, "http://127.0.0.1:5001"), Ok(false));
         assert_eq!(handed_to(&ours.replace(":8443\"", ":443\""), 8443, "http://127.0.0.1:5000"), Ok(false));
         assert_eq!(handed_to("{}", 8443, "http://127.0.0.1:5000"), Ok(false));
+        // The port as view left it, whatever else is served: anything set at the port since makes it another.
+        let left = at_port(ours, 8443).unwrap();
+        let elsewhere = ours.replace(r#""Web":{"#, r#""TCP2":{},"Web":{"m.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3000"}}},"#);
+        assert_eq!(at_port(&elsewhere, 8443).unwrap(), left);
+        let path = ours.replace(r#""/":{"Proxy":"http://127.0.0.1:5000"}"#, r#""/":{"Proxy":"http://127.0.0.1:5000"},"/x":{"Proxy":"http://127.0.0.1:7000"}"#);
+        let renamed = ours.replace(r#""Web":{"#, r#""Web":{"new.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7000"}}},"#);
+        let funnel = ours.replace(r#""Web":{"#, r#""AllowFunnel":{"m.example.ts.net:8443":true},"Web":{"#);
+        // A path set at view's name as it served: not view's alone; a name the machine had before: still view's.
+        assert_eq!(handed_alone(&path, 8443, "http://127.0.0.1:5000"), Ok(false));
+        assert_eq!(handed_alone(ours, 8443, "http://127.0.0.1:5000"), Ok(true));
+        assert_eq!(handed_alone(&ours.replace(r#""Web":{"#, r#""Web":{"old.example.ts.net:8443":{"Handlers":{"/x":{"Proxy":"http://127.0.0.1:4000"}}},"#), 8443, "http://127.0.0.1:5000"), Ok(true));
+        for changed in [path, renamed, funnel, "{}".into()] {
+            assert_ne!(changed, ours);
+            assert_ne!(at_port(&changed, 8443).unwrap(), left, "{changed}");
+        }
     }
 
+    /// At Ctrl-C, `--https`'s port is taken off only where it is as view left it: by a `tailscale` that answers
+    /// with the port handed to 127.0.0.1:9999, in a test of its own process (PATH is the process's).
+    #[cfg(unix)]
+    #[test]
+    fn https_is_taken_off_only_while_it_is_views() {
+        use std::os::unix::fs::PermissionsExt;
+        const AS: &str = "ROAMRUNCTL_TEST_SERVE_TARGET";
+        if let Some(target) = std::env::var_os(AS) {
+            let left = at_port(&format!(r#"{{"TCP":{{"8443":{{"HTTPS":true}}}},"Web":{{"mac.tail.ts.net:8443":{{"Handlers":{{"/":{{"Proxy":"{}"}}}}}}}}}}"#, target.to_str().unwrap()), 8443).unwrap();
+            let _ = serve_https_off_as_left(8443, &left).unwrap();
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("roamrunctl-serve-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("tailscale");
+        std::fs::write(&script, r##"#!/bin/sh
+printf '%s\n' "$*" >> "$ROAMRUNCTL_TEST_CALLS"
+if [ "$2" = status ]; then
+  printf '%s\n' '{"TCP":{"8443":{"HTTPS":true}},"Web":{"mac.tail.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9999"}}}}}'
+fi
+"##).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut paths = vec![dir.clone()];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        let path = std::env::join_paths(paths).unwrap();
+        let calls = |target: &str| {
+            let log = dir.join(format!("calls-{}", target.rsplit(':').next().unwrap()));
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tailscale::tests::https_is_taken_off_only_while_it_is_views", "--nocapture"])
+                .env(AS, target).env("PATH", &path).env("ROAMRUNCTL_TEST_CALLS", &log).status().unwrap();
+            assert!(status.success(), "{target}");
+            std::fs::read_to_string(log).unwrap()
+        };
+        let (another, ours) = (calls("http://127.0.0.1:5000"), calls("http://127.0.0.1:9999"));
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(another, "serve status --json\n");
+        assert_eq!(ours, "serve status --json\nserve --https=8443 off\n");
+    }
 }
