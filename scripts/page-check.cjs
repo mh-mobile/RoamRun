@@ -268,6 +268,8 @@ const checks = {
     await page.evaluate(() => document.execCommand("delete"));
     await page.press("#typing", "ControlOrMeta+a");
     await ime.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    // A deletion in the composition that says it isn't composing (as Chrome may) is the composition's.
+    await page.evaluate(() => document.getElementById("typing").dispatchEvent(new InputEvent("input", { inputType: "deleteContentBackward", isComposing: false, bubbles: true })));
     await ime.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
     await page.evaluate(() => document.getElementById("typing").dispatchEvent(new CompositionEvent("compositionend")));
     // A replacement of another range than the caret's (iOS's double space, ". "): the field around it isn't kept.

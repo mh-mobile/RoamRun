@@ -587,7 +587,8 @@ function took() {
   emptied();
 }
 // Some deletions come as an input alone, with no beforeinput (Chrome's execCommand).
-typing.addEventListener("input", (e) => { if (!e.isComposing) { deleting ||= deletes(e); took(); } });
+// Not while composing, though the input says otherwise: that deletion is the composition's.
+typing.addEventListener("input", (e) => { if (!e.isComposing) { if (!composing) deleting ||= deletes(e); took(); } });
 // Safari gives the Return that chooses a composition after compositionend, not composing but with keyCode 229.
 typing.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); typed("\n"); } });
 
