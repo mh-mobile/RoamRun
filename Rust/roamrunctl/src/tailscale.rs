@@ -246,16 +246,16 @@ pub fn serve_https(https: u16, target: &str) -> Result<(), String> {
     }
 }
 
-/// Whether `tailscale serve status --json` has the port hand on to `target` alone (each name and path it serves there).
+/// Whether `tailscale serve status --json` has the port hand `/` on to `target` and serve nothing else (at each name).
 fn handed_to(out: &str, https: u16, target: &str) -> Result<bool, String> {
     if !served(out, https)? { return Ok(false) }
     let status: serde_json::Value = serde_json::from_str(out).map_err(|e| unreadable("serve status", out, e))?;
     let suffix = format!(":{https}");
-    let handlers: Vec<&serde_json::Value> = status["Web"].as_object().into_iter().flatten()
-        .filter(|(at, _)| at.ends_with(&suffix))
-        .flat_map(|(_, site)| site["Handlers"].as_object().into_iter().flat_map(|handlers| handlers.values()))
-        .collect();
-    Ok(!handlers.is_empty() && handlers.iter().all(|h| h["Proxy"].as_str() == Some(target)))
+    let mut sites = status["Web"].as_object().into_iter().flatten().filter(|(at, _)| at.ends_with(&suffix)).peekable();
+    let only_view = |(_, site): (&String, &serde_json::Value)| site["Handlers"].as_object().is_some_and(|handlers| {
+        handlers.len() == 1 && handlers.get("/").is_some_and(|h| h["Proxy"].as_str() == Some(target))
+    });
+    Ok(sites.peek().is_some() && sites.all(only_view))
 }
 
 /// How long `tailscale serve --bg` gets: it answers at once where it can serve.
@@ -278,9 +278,10 @@ pub fn serve_https_off(https: u16) -> Result<(), String> {
     run_within(&["serve", &format!("--https={https}"), "off"], SERVE_WITHIN).map(|_| ())
 }
 
-/// The same, only while the port still hands on to `target`: another's, set up there since, is left as it is.
-pub fn serve_https_off_if_ours(https: u16, target: &str) -> Result<(), String> {
-    if handed_to(&run_within(&["serve", "status", "--json"], SERVE_WITHIN)?, https, target)? { serve_https_off(https) } else { Ok(()) }
+/// The same, only while the port still hands on to `target` alone: another's, set up there since, is left as it is
+/// (false).
+pub fn serve_https_off_if_ours(https: u16, target: &str) -> Result<bool, String> {
+    if handed_to(&run_within(&["serve", "status", "--json"], SERVE_WITHIN)?, https, target)? { serve_https_off(https).map(|_| true) } else { Ok(false) }
 }
 
 /// Who is at `ip`, with five seconds for Tailscale to say.
@@ -539,6 +540,7 @@ mod tests {
         let shared = ours.replace(r#""/":{"Proxy":"http://127.0.0.1:5000"}"#, r#""/":{"Proxy":"http://127.0.0.1:5000"},"/x":{"Proxy":"http://127.0.0.1:7000"}"#);
         assert_ne!(shared, ours);
         assert_eq!(handed_to(&shared, 8443, "http://127.0.0.1:5000"), Ok(false));
+        assert_eq!(handed_to(&shared.replace(":7000", ":5000"), 8443, "http://127.0.0.1:5000"), Ok(false)); // even to view
     }
 
     /// At Ctrl-C, `--https`'s port is taken off only where it still hands on to view: by a `tailscale` that answers
@@ -549,7 +551,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         const AS: &str = "ROAMRUNCTL_TEST_SERVE_TARGET";
         if let Some(target) = std::env::var_os(AS) {
-            serve_https_off_if_ours(8443, target.to_str().unwrap()).unwrap();
+            let _ = serve_https_off_if_ours(8443, target.to_str().unwrap()).unwrap();
             return;
         }
         let dir = std::env::temp_dir().join(format!("roamrunctl-serve-off-{}", std::process::id()));

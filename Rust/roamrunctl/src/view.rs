@@ -344,7 +344,11 @@ pub fn serve(options: Options) -> Result<String, String> {
         crate::tailscale::serve_https(https, &target)?;
         forwarded = Some(proxy);
         stop.then(move || {
-            if let Err(why) = crate::tailscale::serve_https_off_if_ours(https, &target) { note!("roamrunctl: port {https} not taken off tailscale serve ({why}): `tailscale serve --https={https} off`") }
+            match crate::tailscale::serve_https_off_if_ours(https, &target) {
+                Ok(true) => {}
+                Ok(false) => note!("roamrunctl: port {https} left on tailscale serve: it serves more than view now, or another's (`tailscale serve status`)"),
+                Err(why) => note!("roamrunctl: port {https} not taken off tailscale serve ({why}): `tailscale serve --https={https} off`"),
+            }
         });
         hosts.extend(https_hosts(&names, https));
         note!("roamrunctl: and at https://{}:{https}/ for the same callers, by tailscale serve, with the token (taken off it at Ctrl-C)", names.first().map_or("this machine", String::as_str));
