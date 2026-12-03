@@ -223,11 +223,16 @@ const checks = {
     assert.match(await page.getAttribute("#state", "class"), /\bdown\b/);
   },
 
-  async "a right click sends nothing to the device, and opens no menu over the picture"(page) {
+  async "a right click, a Control-click or a pen's side button sends nothing to the device, and opens no menu over the picture"(page) {
     await shown(page);
     await page.locator("#screen").click({ button: "right" });
+    await page.locator("#screen").click({ modifiers: ["Control"] });
+    await page.evaluate(() => {
+      const pen = { pointerId: 7, pointerType: "pen", button: 2, buttons: 2, clientX: 100, clientY: 100, bubbles: true, cancelable: true };
+      $("screen").dispatchEvent(new PointerEvent("pointerdown", pen));
+      $("screen").dispatchEvent(new PointerEvent("pointerup", { ...pen, buttons: 0 }));
+    });
     assert.deepEqual((await page.evaluate(() => __sent())).filter((m) => ["tap", "swipe", "pinch"].includes(m.type)), []);
-    // A menu would take the release of a Control-click on a Mac: the finger would stay down.
     assert.equal(await page.evaluate(() => $("screen").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))), false);
   },
 
@@ -258,8 +263,21 @@ const checks = {
     await page.keyboard.insertText(" ok");
     await page.press("#typing", "ArrowLeft");
     await page.keyboard.type("a");
+    // Backspace goes; a composition given up after Select All (the field emptied) sends nothing.
+    await page.keyboard.press("Backspace");
+    await page.press("#typing", "ControlOrMeta+a");
+    await ime.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    await ime.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    await page.evaluate(() => document.getElementById("typing").dispatchEvent(new CompositionEvent("compositionend")));
+    // A replacement of another range than the caret's (iOS's double space, ". "): the field around it isn't kept.
+    await page.evaluate(() => {
+      const typing = document.getElementById("typing");
+      typing.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertReplacementText", bubbles: true, cancelable: true }));
+      typing.value = ". ";
+      typing.dispatchEvent(new InputEvent("input", { inputType: "insertReplacementText", bubbles: true }));
+    });
     const inputs = (await page.evaluate(() => __sent())).filter((m) => ["type", "paste"].includes(m.type));
-    assert.deepEqual(inputs.map((m) => [m.type, m.text]), [["type", "h"], ["type", "i"], ["type", "world"], ["paste", "日本"], ["type", " "], ["type", " ok"], ["type", "a"]]);
+    assert.deepEqual(inputs.map((m) => [m.type, m.text]), [["type", "h"], ["type", "i"], ["type", "world"], ["paste", "日本"], ["type", " "], ["type", " ok"], ["type", "a"], ["type", "\b"], ["type", ". "]]);
   },
 
   async "Sound can be turned on again once a new connection's hello says there is sound"(page) {

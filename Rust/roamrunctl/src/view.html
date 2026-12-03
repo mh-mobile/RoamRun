@@ -478,7 +478,8 @@ let two = null, spoilt = false;
 const ms = (t) => Math.round(Math.min(5000, Math.max(50, t)));
 canvas.addEventListener("pointerdown", (e) => {
   e.preventDefault();   // the field Type uses keeps its focus
-  if (e.pointerType === "mouse" && e.button !== 0) return;   // the main button alone: a right click isn't a tap
+  // The main button alone: a right click, a Control-click (a Mac's right click) or a pen's side button isn't a tap.
+  if (e.pointerType !== "touch" && (e.button !== 0 || e.ctrlKey)) return;
   canvas.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId, { from: at(e), to: at(e), era: ready ? era : -1 });   // begun on a stale picture: goes nowhere
   if (fingers.size === 2) two = [...fingers.values()].map((f) => ({ ...f.to }));
@@ -523,7 +524,7 @@ function lifted(e, cancelled) {
 }
 canvas.addEventListener("pointerup", (e) => lifted(e, false));
 canvas.addEventListener("pointercancel", (e) => lifted(e, true));
-// No menu (a Control-click on a Mac): one would take the release, and the finger would stay down.
+// No menu over the picture, for a right click or a Control-click.
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // Text to the device: what a US keyboard types (with Return and Backspace) is typed key by key; anything else
@@ -558,8 +559,8 @@ document.addEventListener("click", (e) => { const button = e.target.closest && e
 const typing = $("typing"), SPACE = " ";
 let composing = false;
 // Where the coming text goes in the field: the selection before it (after the space, before it, or over it).
-let replacing = [1, 1];
-function emptied() { typing.value = SPACE; typing.setSelectionRange(1, 1); replacing = [1, 1]; }
+let replacing = [1, 1], deleting = false;
+function emptied() { typing.value = SPACE; typing.setSelectionRange(1, 1); replacing = [1, 1]; deleting = false; }
 // Pressing Type doesn't take the focus from the field, so that a second press puts it away.
 $("keyboard").addEventListener("pointerdown", (e) => e.preventDefault());
 $("keyboard").onclick = () => { if (document.activeElement === typing) typing.blur(); else { typing.focus(); emptied(); } };
@@ -567,12 +568,19 @@ typing.addEventListener("focus", () => $("keyboard").classList.add("on"));
 typing.addEventListener("blur", () => $("keyboard").classList.remove("on"));
 typing.addEventListener("compositionstart", () => { composing = true; replacing = [typing.selectionStart, typing.selectionEnd]; });
 typing.addEventListener("compositionend", () => { composing = false; took(); });
-typing.addEventListener("beforeinput", (e) => { if (!composing && e.inputType !== "insertCompositionText") replacing = [typing.selectionStart, typing.selectionEnd]; });
+typing.addEventListener("beforeinput", (e) => {
+  if (composing || e.inputType === "insertCompositionText") return;
+  replacing = [typing.selectionStart, typing.selectionEnd];
+  deleting = e.inputType.startsWith("delete");
+});
 function took() {
   if (composing) return;
   const value = typing.value, [start, end] = replacing;
-  const added = value.slice(start, value.length - (SPACE.length - end));
-  if (value === "") typed("\b");
+  // Where the field around that selection isn't as it was (a replacement of another range): all but a leading space.
+  const kept = value.startsWith(SPACE.slice(0, start)) && value.endsWith(SPACE.slice(end)) && value.length >= start + SPACE.length - end;
+  const added = kept ? value.slice(start, value.length - (SPACE.length - end)) : value.startsWith(SPACE) ? value.slice(1) : value;
+  // Emptied by a deletion: a Backspace. A composition given up after Select All empties it too, and is nothing.
+  if (value === "") { if (deleting) typed("\b"); }
   else if (added) typed(added);
   emptied();
 }
