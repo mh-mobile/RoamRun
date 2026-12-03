@@ -246,15 +246,16 @@ pub fn serve_https(https: u16, target: &str) -> Result<(), String> {
     }
 }
 
-/// Whether `tailscale serve status --json` has the port hand on to `target` (each name it serves it at).
+/// Whether `tailscale serve status --json` has the port hand on to `target` alone (each name and path it serves there).
 fn handed_to(out: &str, https: u16, target: &str) -> Result<bool, String> {
     if !served(out, https)? { return Ok(false) }
     let status: serde_json::Value = serde_json::from_str(out).map_err(|e| unreadable("serve status", out, e))?;
     let suffix = format!(":{https}");
-    let ours = status["Web"].as_object().is_some_and(|web| web.iter().any(|(at, site)| {
-        at.ends_with(&suffix) && site["Handlers"].as_object().is_some_and(|handlers| handlers.values().any(|h| h["Proxy"].as_str() == Some(target)))
-    }));
-    Ok(ours)
+    let handlers: Vec<&serde_json::Value> = status["Web"].as_object().into_iter().flatten()
+        .filter(|(at, _)| at.ends_with(&suffix))
+        .flat_map(|(_, site)| site["Handlers"].as_object().into_iter().flat_map(|handlers| handlers.values()))
+        .collect();
+    Ok(!handlers.is_empty() && handlers.iter().all(|h| h["Proxy"].as_str() == Some(target)))
 }
 
 /// How long `tailscale serve --bg` gets: it answers at once where it can serve.
@@ -534,6 +535,10 @@ mod tests {
         assert_eq!(handed_to(ours, 8443, "http://127.0.0.1:5001"), Ok(false));
         assert_eq!(handed_to(&ours.replace(":8443\"", ":443\""), 8443, "http://127.0.0.1:5000"), Ok(false));
         assert_eq!(handed_to("{}", 8443, "http://127.0.0.1:5000"), Ok(false));
+        // Another path added there meanwhile: no longer view's alone, and `off` would take that one too.
+        let shared = ours.replace(r#""/":{"Proxy":"http://127.0.0.1:5000"}"#, r#""/":{"Proxy":"http://127.0.0.1:5000"},"/x":{"Proxy":"http://127.0.0.1:7000"}"#);
+        assert_ne!(shared, ours);
+        assert_eq!(handed_to(&shared, 8443, "http://127.0.0.1:5000"), Ok(false));
     }
 
     /// At Ctrl-C, `--https`'s port is taken off only where it still hands on to view: by a `tailscale` that answers
