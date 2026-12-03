@@ -160,8 +160,9 @@ private func endpointV6(_ port: Int) -> String {
     #expect(CLI.tunnelState(in: result, udid: phoneB) == nil)
 }
 
-/// devicectl from Xcode 27.3 on lists a device's fields under `properties` and deprecates the older dictionaries
-/// (`connectionProperties`' `tunnelState` is `connection.state`): those are read first, the older ones without them.
+/// devicectl from Xcode 27 on (JSON version 5) lists a device's fields under `properties` and deprecates the older
+/// dictionaries (`connectionProperties`' `tunnelState` is `connection.state`): those are read first, the older ones
+/// without them.
 @Test func devicectlsPropertiesAreReadBeforeTheDeprecatedFields() {
     let device: [String: Any] = [
         "properties": [
