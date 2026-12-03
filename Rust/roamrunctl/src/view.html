@@ -68,6 +68,8 @@
   body.filled #screen { border-radius: 0; box-shadow: none; }
   body.filled nav { position: fixed; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 12px); bottom: max(10px, env(safe-area-inset-bottom)); border: 1px solid var(--line); border-radius: 14px; background: rgba(23, 26, 31, .85); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: .2; transition: opacity .25s; flex-wrap: nowrap; }
   body.filled nav:hover, body.filled nav:focus-within, body.filled.awake nav { opacity: 1; }
+  /* Full screen, the controls in one row: their labels go where that row may not fit (about 870 px with them, on a Mac). */
+  @media (max-width: 960px) { body.filled nav .label, body.filled nav .sep { display: none; } }
 </style>
 </head>
 <body>
@@ -220,6 +222,11 @@ setInterval(() => {
   // Opening has 15 s of its own (a slow TLS handshake through Tailscale Serve isn't a server gone quiet).
   if (socket && socket.readyState === WebSocket.OPEN && performance.now() - heardAt > 5000) dropped("nothing from the server for 5 s");
   if (socket && socket.readyState === WebSocket.CONNECTING && performance.now() - connectedAt > 15000) dropped("not connected within 15 s");
+  // The sound's connection alike: the picture's going on says nothing of it.
+  if (earSocket) {
+    const open = earSocket.readyState === WebSocket.OPEN;
+    if (performance.now() - earHeardAt > (open ? 5000 : 15000)) { log(`sound: ${open ? "nothing for 5 s" : "not connected within 15 s"}: connecting again`, true); listen(); }
+  }
 }, 1000);
 
 // Drawn turned as the interface is: the stream comes in the device's own (upright) terms.
@@ -409,11 +416,10 @@ function said(message) {
     case "hello":
       stats.feedback = message.feedback;
       state("wait", "waiting for a picture");
-      if (typeof message.sound === "string") {
-        soundOff();
-        $("sound").disabled = true;
-        $("sound").title = "No sound from this server: " + message.sound;
-      }
+      // Said by each connection: a server started again may have sound now.
+      if (typeof message.sound === "string") soundOff();
+      $("sound").disabled = typeof message.sound === "string";
+      $("sound").title = typeof message.sound === "string" ? "No sound from this server: " + message.sound : soundTitle;
       break;
     case "picture":
       if (!picture || picture.codec !== message.codec) log(`picture: ${message.codec} ${message.width}×${message.height}, cut to ${message.crop.join("×")}`);
@@ -423,6 +429,7 @@ function said(message) {
       stats.counts = message;
       if (message.way && message.way !== way) {
         way = message.way;
+        era++;   // a press begun before goes nowhere: where it began is no longer where it is seen
         log(`the interface is ${["", "upright", "upside down", "on its side (home at the right)", "on its side (home at the left)"][way]}`);
         // Drawn turned at once, so that what is pressed is where it is seen.
         if (shownFrame && picture) draw(shownFrame);
@@ -471,6 +478,8 @@ let two = null, spoilt = false;
 const ms = (t) => Math.round(Math.min(5000, Math.max(50, t)));
 canvas.addEventListener("pointerdown", (e) => {
   e.preventDefault();   // the field Type uses keeps its focus
+  // The main button alone: a right click, a Control-click (a Mac's right click) or a pen's side button isn't a tap.
+  if (e.pointerType !== "touch" && (e.button !== 0 || e.ctrlKey)) return;
   canvas.setPointerCapture(e.pointerId);
   fingers.set(e.pointerId, { from: at(e), to: at(e), era: ready ? era : -1 });   // begun on a stale picture: goes nowhere
   if (fingers.size === 2) two = [...fingers.values()].map((f) => ({ ...f.to }));
@@ -515,6 +524,8 @@ function lifted(e, cancelled) {
 }
 canvas.addEventListener("pointerup", (e) => lifted(e, false));
 canvas.addEventListener("pointercancel", (e) => lifted(e, true));
+// No menu over the picture, for a right click or a Control-click.
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // Text to the device: what a US keyboard types (with Return and Backspace) is typed key by key; anything else
 // (Japanese, emoji) goes through its pasteboard, which takes a few seconds.
@@ -547,22 +558,37 @@ document.addEventListener("click", (e) => { const button = e.target.closest && e
 // so that Backspace has something to delete, and a deletion is seen.
 const typing = $("typing"), SPACE = " ";
 let composing = false;
-function emptied() { typing.value = SPACE; typing.setSelectionRange(1, 1); }
+// Where the coming text goes in the field: the selection before it (after the space, before it, or over it).
+let replacing = [1, 1], deleting = false;
+function emptied() { typing.value = SPACE; typing.setSelectionRange(1, 1); replacing = [1, 1]; deleting = false; }
 // Pressing Type doesn't take the focus from the field, so that a second press puts it away.
 $("keyboard").addEventListener("pointerdown", (e) => e.preventDefault());
 $("keyboard").onclick = () => { if (document.activeElement === typing) typing.blur(); else { typing.focus(); emptied(); } };
 typing.addEventListener("focus", () => $("keyboard").classList.add("on"));
 typing.addEventListener("blur", () => $("keyboard").classList.remove("on"));
-typing.addEventListener("compositionstart", () => { composing = true; });
+typing.addEventListener("compositionstart", () => { composing = true; replacing = [typing.selectionStart, typing.selectionEnd]; });
 typing.addEventListener("compositionend", () => { composing = false; took(); });
+typing.addEventListener("beforeinput", (e) => {
+  if (composing || e.inputType === "insertCompositionText") return;
+  replacing = [typing.selectionStart, typing.selectionEnd];
+  deleting = deletes(e);
+});
+// A deletion, not the end of a composition (Safari's deleteCompositionText) or one given up.
+const deletes = (e) => e.inputType.startsWith("delete") && e.inputType !== "deleteCompositionText";
 function took() {
   if (composing) return;
-  const value = typing.value;
-  if (value === "") typed("\b");
-  else if (value.startsWith(SPACE) && value.length > 1) typed(value.slice(1));
+  const value = typing.value, [start, end] = replacing;
+  // Where the field around that selection isn't as it was (a replacement of another range): all but a leading space.
+  const kept = value.startsWith(SPACE.slice(0, start)) && value.endsWith(SPACE.slice(end)) && value.length >= start + SPACE.length - end;
+  const added = kept ? value.slice(start, value.length - (SPACE.length - end)) : value.startsWith(SPACE) ? value.slice(1) : value;
+  // Emptied by a deletion: a Backspace. A composition given up after Select All empties it too, and is nothing.
+  if (value === "") { if (deleting) typed("\b"); }
+  else if (added) typed(added);
   emptied();
 }
-typing.addEventListener("input", (e) => { if (!e.isComposing) took(); });
+// Some deletions come as an input alone, with no beforeinput (Chrome's execCommand).
+// Not while composing, though the input says otherwise: that deletion is the composition's.
+typing.addEventListener("input", (e) => { if (!e.isComposing) { if (!composing) deleting ||= deletes(e); took(); } });
 // Safari gives the Return that chooses a composition after compositionend, not composing but with keyCode 229.
 typing.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); typed("\n"); } });
 
@@ -603,14 +629,27 @@ function heard(message) {
 }
 // The sound comes on a connection of its own: on the picture's, a large frame held it up behind it for seconds
 // (Safari on an iPhone, through Tailscale). Opened again after a drop only while the sound is wanted.
-let earSocket = null, earTimer = null;
+// The server sends its counts on it each second too: one quiet for 5 s is opened again, as the picture's is.
+let earSocket = null, earTimer = null, earHeardAt = 0;
+const soundTitle = $("sound").title;
 function listen() {
   if (!hearing) return;
+  clearTimeout(earTimer);
+  if (earSocket) { const old = earSocket; earSocket = null; old.close(); }   // one at a time
   const ear = earSocket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  earHeardAt = performance.now();
   ear.binaryType = "arraybuffer";
-  ear.onopen = () => ear.send(JSON.stringify({ type: "hello", token, only: "sound" }));
-  ear.onmessage = (e) => { if (ear === earSocket && typeof e.data !== "string" && new DataView(e.data).getUint8(0) === 2) heard(e.data); };
-  ear.onclose = () => { if (hearing && ear === earSocket) earTimer = setTimeout(listen, 1000); };
+  ear.onopen = () => { earHeardAt = performance.now(); ear.send(JSON.stringify({ type: "hello", token, only: "sound" })); };
+  ear.onmessage = (e) => {
+    if (ear !== earSocket) return;
+    earHeardAt = performance.now();
+    if (typeof e.data !== "string" && new DataView(e.data).getUint8(0) === 2) heard(e.data);
+  };
+  ear.onclose = () => {
+    if (ear !== earSocket) return;
+    earSocket = null;
+    if (hearing) earTimer = setTimeout(listen, 1000);
+  };
 }
 // Off, and its connection with it: nothing opened again for it.
 function soundOff() {
@@ -630,7 +669,7 @@ $("sound").onclick = async () => {
   log("sound on (the Mac serving this decodes it: none from Linux or Windows)");
   ears = ears || new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
   await ears.resume();
-  if (!hearing) return;   // turned off again meanwhile
+  if (!hearing) return;   // turned off again meanwhile (on again: `listen` lets the older go)
   playAt = 0; lastHeard = 0; longestWait = 0; gaps = 0; ahead = 0.15;
   listen();
 };
