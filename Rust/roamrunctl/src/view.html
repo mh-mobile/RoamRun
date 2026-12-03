@@ -571,8 +571,10 @@ typing.addEventListener("compositionend", () => { composing = false; took(); });
 typing.addEventListener("beforeinput", (e) => {
   if (composing || e.inputType === "insertCompositionText") return;
   replacing = [typing.selectionStart, typing.selectionEnd];
-  deleting = e.inputType.startsWith("delete");
+  deleting = deletes(e);
 });
+// A deletion, not the end of a composition (Safari's deleteCompositionText) or one given up.
+const deletes = (e) => e.inputType.startsWith("delete") && e.inputType !== "deleteCompositionText";
 function took() {
   if (composing) return;
   const value = typing.value, [start, end] = replacing;
@@ -584,7 +586,8 @@ function took() {
   else if (added) typed(added);
   emptied();
 }
-typing.addEventListener("input", (e) => { if (!e.isComposing) took(); });
+// Some deletions come as an input alone, with no beforeinput (Chrome's execCommand).
+typing.addEventListener("input", (e) => { if (!e.isComposing) { deleting ||= deletes(e); took(); } });
 // Safari gives the Return that chooses a composition after compositionend, not composing but with keyCode 229.
 typing.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); typed("\n"); } });
 

@@ -263,8 +263,9 @@ const checks = {
     await page.keyboard.insertText(" ok");
     await page.press("#typing", "ArrowLeft");
     await page.keyboard.type("a");
-    // Backspace goes; a composition given up after Select All (the field emptied) sends nothing.
+    // Backspace goes, also as an input alone; a composition given up after Select All (the field emptied) sends nothing.
     await page.keyboard.press("Backspace");
+    await page.evaluate(() => document.execCommand("delete"));
     await page.press("#typing", "ControlOrMeta+a");
     await ime.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
     await ime.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
@@ -277,7 +278,7 @@ const checks = {
       typing.dispatchEvent(new InputEvent("input", { inputType: "insertReplacementText", bubbles: true }));
     });
     const inputs = (await page.evaluate(() => __sent())).filter((m) => ["type", "paste"].includes(m.type));
-    assert.deepEqual(inputs.map((m) => [m.type, m.text]), [["type", "h"], ["type", "i"], ["type", "world"], ["paste", "日本"], ["type", " "], ["type", " ok"], ["type", "a"], ["type", "\b"], ["type", ". "]]);
+    assert.deepEqual(inputs.map((m) => [m.type, m.text]), [["type", "h"], ["type", "i"], ["type", "world"], ["paste", "日本"], ["type", " "], ["type", " ok"], ["type", "a"], ["type", "\b"], ["type", "\b"], ["type", ". "]]);
   },
 
   async "Sound can be turned on again once a new connection's hello says there is sound"(page) {
