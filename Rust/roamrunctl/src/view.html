@@ -557,20 +557,23 @@ document.addEventListener("click", (e) => { const button = e.target.closest && e
 // so that Backspace has something to delete, and a deletion is seen.
 const typing = $("typing"), SPACE = " ";
 let composing = false;
-function emptied() { typing.value = SPACE; typing.setSelectionRange(1, 1); }
+// Where the coming text goes in the field: the selection before it (after the space, before it, or over it).
+let replacing = [1, 1];
+function emptied() { typing.value = SPACE; typing.setSelectionRange(1, 1); replacing = [1, 1]; }
 // Pressing Type doesn't take the focus from the field, so that a second press puts it away.
 $("keyboard").addEventListener("pointerdown", (e) => e.preventDefault());
 $("keyboard").onclick = () => { if (document.activeElement === typing) typing.blur(); else { typing.focus(); emptied(); } };
 typing.addEventListener("focus", () => $("keyboard").classList.add("on"));
 typing.addEventListener("blur", () => $("keyboard").classList.remove("on"));
-typing.addEventListener("compositionstart", () => { composing = true; });
+typing.addEventListener("compositionstart", () => { composing = true; replacing = [typing.selectionStart, typing.selectionEnd]; });
 typing.addEventListener("compositionend", () => { composing = false; took(); });
+typing.addEventListener("beforeinput", (e) => { if (!composing && e.inputType !== "insertCompositionText") replacing = [typing.selectionStart, typing.selectionEnd]; });
 function took() {
   if (composing) return;
-  const value = typing.value;
+  const value = typing.value, [start, end] = replacing;
+  const added = value.slice(start, value.length - (SPACE.length - end));
   if (value === "") typed("\b");
-  // Without the space (selected with the rest and replaced): all of it is new.
-  else if (value !== SPACE) typed(value.startsWith(SPACE) ? value.slice(1) : value);
+  else if (added) typed(added);
   emptied();
 }
 typing.addEventListener("input", (e) => { if (!e.isComposing) took(); });

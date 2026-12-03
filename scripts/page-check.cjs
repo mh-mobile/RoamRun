@@ -251,8 +251,15 @@ const checks = {
     const ime = await page.context().newCDPSession(page);
     await ime.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
     await ime.send("Input.insertText", { text: "日本" });
+    // A space that replaces it goes too; text typed with the caret before the field's space goes without that space.
+    await page.press("#typing", "ControlOrMeta+a");
+    await page.keyboard.type(" ");
+    await page.press("#typing", "ControlOrMeta+a");
+    await page.keyboard.insertText(" ok");
+    await page.press("#typing", "ArrowLeft");
+    await page.keyboard.type("a");
     const inputs = (await page.evaluate(() => __sent())).filter((m) => ["type", "paste"].includes(m.type));
-    assert.deepEqual(inputs.map((m) => [m.type, m.text]), [["type", "h"], ["type", "i"], ["type", "world"], ["paste", "日本"]]);
+    assert.deepEqual(inputs.map((m) => [m.type, m.text]), [["type", "h"], ["type", "i"], ["type", "world"], ["paste", "日本"], ["type", " "], ["type", " ok"], ["type", "a"]]);
   },
 
   async "Sound can be turned on again once a new connection's hello says there is sound"(page) {
