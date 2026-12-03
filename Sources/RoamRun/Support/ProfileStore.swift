@@ -73,8 +73,8 @@ final class ProfileStore {
                 "unreadable-\(Int(Date.now.timeIntervalSince1970))-\(UUID().uuidString.prefix(8))"
             )
             guard (try? fm.copyItem(at: url, to: copy)) != nil else {
-                unreadable = true // no copy: nothing may be written over the only one
-                return []
+                unreadable = true // no copy: nothing may be written over the only one, but what decodes is read
+                return salvaged ?? []
             }
             keptUnreadable = copy
         }

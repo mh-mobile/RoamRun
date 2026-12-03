@@ -1732,7 +1732,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     nonisolated static var unreadableListWarning: String {
-        "RoamRun couldn't read its saved devices (profiles.json in \(ProfileStore.directory.path)), so the list starts empty and nothing is saved over the file. Check its permissions, then reopen RoamRun."
+        "RoamRun couldn't read its saved devices (profiles.json in \(ProfileStore.directory.path)), or keep a copy of the damaged file, so nothing is saved over it. Check its permissions, then reopen RoamRun."
     }
 
     nonisolated static var saveFailedWarning: String {

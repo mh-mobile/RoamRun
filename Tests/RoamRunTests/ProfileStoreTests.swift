@@ -346,12 +346,13 @@ import Testing
         try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
         try? fm.removeItem(at: dir)
     }
-    let damaged = Data(#"[{"displayName":"Recoverable iPhone","remotePairingPort":"invalid"}]"#.utf8)
+    let kept = try String(decoding: JSONEncoder().encode(profile("Kept")), as: UTF8.self)
+    let damaged = Data("[\(kept),{\"displayName\":\"Broken\",\"remotePairingPort\":\"invalid\"}]".utf8)
     try damaged.write(to: dir.appendingPathComponent("profiles.json"))
     fm.createFile(atPath: dir.appendingPathComponent("profiles.lock").path, contents: nil)
     try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path) // no copy can be made
     let store = ProfileStore(directory: dir)
-    _ = store.load()
+    #expect(store.load().map(\.displayName) == ["Kept"]) // what decodes is still read
     #expect(store.unreadable && store.keptUnreadable == nil)
     #expect(store.save(base: [], wanted: [profile("New")]) == nil)
     #expect(try Data(contentsOf: dir.appendingPathComponent("profiles.json")) == damaged)

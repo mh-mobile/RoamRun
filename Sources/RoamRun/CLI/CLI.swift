@@ -260,7 +260,7 @@ enum CLI {
             } else if store.unreadable {
                 FileHandle.standardError
                     .write(
-                        Data("roamrun: couldn't read \(ProfileStore.directory.path)/profiles.json — check its permissions\n"
+                        Data("roamrun: couldn't read \(ProfileStore.directory.path)/profiles.json in full, or keep a copy of it; nothing is written over it — check its permissions\n"
                             .utf8)
                     )
             }
