@@ -159,11 +159,11 @@ extension CLI {
 
     /// From `devicectl list devices` JSON's result; UDIDs compared in any case.
     nonisolated static func tunnelState(in result: [String: Any], udid: String) -> String? {
-        let device = (result["devices"] as? [[String: Any]])?.first {
-            (($0["hardwareProperties"] as? [String: Any])?["udid"] as? String)?
+        guard let device = (result["devices"] as? [[String: Any]])?.first(where: {
+            Proc.deviceField($0, "hardware", "udid", before: ("hardwareProperties", "udid"))?
                 .caseInsensitiveCompare(udid) == .orderedSame
-        }
-        return (device?["connectionProperties"] as? [String: Any])?["tunnelState"] as? String
+        }) else { return nil }
+        return Proc.deviceField(device, "connection", "state", before: ("connectionProperties", "tunnelState"))
     }
 
     private static func printJSON<T: Encodable>(_ value: T) {
