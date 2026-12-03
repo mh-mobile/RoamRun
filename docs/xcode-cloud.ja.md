@@ -55,7 +55,7 @@ Xcode Cloud には、読める Git リポジトリに入ったプロジェクト
 | `TS_AUTHKEY` | auth key | **オン** |
 | `RELAY` | relay の Tailscale のアドレスとポート（`100.x.y.z:9090`。サーバーが起動時に表示します） | オフ |
 | `RELAY_TOKEN` | relay のトークン | **オン** |
-| `RELAY_DEVICE` | relay の側でのデバイスの名前（`--allow-install` に渡した名前） | オフ |
+| `RELAY_DEVICE` | relay の側でのデバイスの名前（`--allow-install` のあとに渡した名前） | オフ |
 
 2 つの秘密の値は、必ず Secret にします。Xcode Cloud は、Secret でない変数を、値も含めてビルドのログの最初にすべて書き出します。今回の試しでも一度そうなったので、鍵を取り消し、トークンを作り直しました。
 

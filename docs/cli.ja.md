@@ -84,4 +84,4 @@ roamrun init --output-dir .claude/skills      # 指定したフォルダに入�
 gh skill install mh-mobile/RoamRun roamrun --pin "v$(roamrun --version | cut -d" " -f2)"
 ```
 
-スキルが扱うのは、デバイスの接続とスクリーンショットです。接続では、`roamrun up -d` のあと、`roamrun status --wait 60 --json` で UDID を取得します。デバイスのロック解除のように、人にしかできない作業も含みます。終了コードは、使える状態なら 0、使えないか失敗なら 1、使い方の誤りなら 2 です。
+スキルが扱うのは、デバイスの接続とスクリーンショットです。接続では、`roamrun up <name> -d` のあと、`roamrun status <name> --wait 60 --json` で UDID を取得します。デバイスのロック解除のように、人にしかできない作業も含みます。終了コードは、使える状態なら 0、使えないか失敗なら 1、使い方の誤りなら 2 です。

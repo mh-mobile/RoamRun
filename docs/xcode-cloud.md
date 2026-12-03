@@ -81,7 +81,7 @@ the device. The iPhone here had been used for development with the team before, 
 | `TS_AUTHKEY` | the auth key | **on** |
 | `RELAY` | the relay's Tailscale address and port, `100.x.y.z:9090` (the server prints it as it starts) | off |
 | `RELAY_TOKEN` | the relay's token | **on** |
-| `RELAY_DEVICE` | the device as the relay names it: the name given to `--allow-install` | off |
+| `RELAY_DEVICE` | the device as the relay names it: the name given after `--allow-install` | off |
 
 Mark the two secrets as Secret: Xcode Cloud prints every variable that isn't, values included, at
 the start of the build's log. That happened once in these runs, and the key was revoked and the
