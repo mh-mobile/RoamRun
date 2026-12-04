@@ -43,7 +43,7 @@ What each command does, more exactly:
   Xcode it may create provisioning profiles. `--scheme` is needed only when there are several;
   `--workspace`, `--project` and `--configuration` (default `Debug`) are also taken. A scheme that
   builds more than one app runs the one whose target has the scheme's name; without one such target
-  (none, or one in each of several projects), `run` stops after the build and names the apps.
+  (none, or one in each of several projects), `run` stops after the build and says why (exit 1).
 - `run` and `logs` take launch options: `--arg A` (repeatable), `--env NAME=value` (repeatable)
   and `--url myapp://settings`. `logs` relaunches the app, because `devicectl` cannot attach a
   console to one that is already running.
