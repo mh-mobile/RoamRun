@@ -237,7 +237,7 @@ Or in one command from the project folder (checks readiness, lock state and
 signing, and says what to do):
 
 ```sh
-roamrun run iPhone [--scheme S] [--logs]   # --scheme: only if several; --logs: stream output
+roamrun run iPhone [--scheme S] [--logs]   # --scheme: if several, or if it builds several apps none named as it; --logs: stream output
 ```
 
 Only build projects the user trusts: their build scripts run on this Mac.

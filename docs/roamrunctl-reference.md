@@ -738,7 +738,7 @@ advertisement before exiting (observed on macOS; on Windows for Ctrl-C and closi
   the using machine on TCP 41830 and its dynamic pairing port. If `pair introduce` reports
   that the device's own advertisement was not seen, it may never have been paired before:
   complete a local pairing first.
-- **`pair control --to` or `--with` waits and no code comes:** after 0.14.0 both say on stderr, as
+- **`pair control --to` or `--with` waits and no code comes:** from 0.15.0 both say on stderr, as
   `Pairing:` lines, what comes to the pairing's port: “a connection from”, why it ended before a
   code was shown, and “turned away” for one that isn't from the address awaited. At most 40 of
   each are said.
