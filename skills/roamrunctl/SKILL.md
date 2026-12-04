@@ -139,8 +139,10 @@ user removes it in the app there first), "the pairing wasn't completed" (a wrong
 code: they run it again, the far Mac goes on waiting), "…'s own announcement wasn't
 seen on this LAN" (a device nothing has paired with yet doesn't announce itself: pair
 Xcode first, as above). "what the host kept couldn't be learned": there,
-`roamrun pair control --attempt <id>` says, with the id it printed (stopping it
-with Ctrl-C once the code was typed ends the same way: the far Mac's app goes on).
+`roamrun pair control --attempt <id>` says, with the id it printed (stopping `roamrunctl`
+with Ctrl-C once it printed "The device is done here" ends the same way: the far Mac's app goes on.
+Stopped with Ctrl-C after it announced the far Mac and before that line, it ends with "stopped" (exit 1)
+and the far Mac's `pair control` ends too: run both again).
 
 ## 5. Using a device from here
 
@@ -217,7 +219,12 @@ starting `roamrunctl sign` is the user's, on their machine.
 If the user's `pair control --with` ends with the other machine not having come in ten
 minutes, or the other machine says nobody waits, the usual reason is that this machine
 doesn't let the other in (Tailscale's rules, a firewall): on port 41830, and on a port
-that is another each time. B needs this machine able to write its own devices folder
+that is another each time. While it waits for the device, `pair control` says on stderr, as
+`Pairing:` lines, the connections that come there and why one ended before a code. With `--to`,
+none means nothing reached this machine, and one turned away may be the device, at an address
+that has changed since (run it again); with `--with`, they come
+through the near machine, whose `pair introduce` first tries the port itself (the first one, with 0
+bytes read; the Introducer app doesn't). The lines hold addresses: don't post them. B needs this machine able to write its own devices folder
 (`~/.config/roamrunctl/devices`, or `$XDG_CONFIG_HOME/roamrunctl/devices` when that is an
 absolute path; on Windows `%LOCALAPPDATA%\roamrunctl\devices`, `%APPDATA%`'s without it).
 
@@ -252,7 +259,8 @@ believed the first time it is used — use it only if the user named it.
   Enterprise .ipa on a Mac's OTA page, where anyone on its tailnet can install it, through
   that Mac's OTA server (`roamrun mcp --http <port> --allow <who> --allow-ota`) — not a relay: roamrunctl refuses one.
   Only when the user asked for that. Exit 0 means stored; the page shows it within about
-  30 s while the RoamRun app runs on that Mac. If it says another job's upload replaced its own, run it again later, once.
+  30 s while the RoamRun app runs on that Mac. The OTA server's own token (not a relay's) comes from `ROAMRUNCTL_TOKEN` or
+  `--token-file`, set by the user; never ask for it in the conversation. If it says another job's upload replaced its own, run it again later, once.
 - `roamrunctl launch <name> <bundle id>` — one already running is ended first.
 - `roamrunctl mcp` — for an agent's MCP config (the command `roamrunctl`, the argument
   `mcp`): `devices`, `look`, `tap`, `swipe`, `pinch`, `elements`, `type`, `paste`, `press`,

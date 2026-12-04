@@ -198,6 +198,9 @@ The names are the Macs' Tailscale names. On the device, pick "cloud-mac" and typ
 would have the code in its output.
 
 - The far Mac waits up to 10 minutes for the other Mac, then up to 9 minutes for the pairing.
+- While the far Mac waits for the device, `pair control` says on stderr, as `Pairing:` lines, the
+  connections that come and why one ended before a code. They come through the Mac beside the device
+  and have its address; it tries the port once first (the first connection, which ends with 0 bytes read).
 - A wrong code ends `pair introduce`, not the far Mac's command. Run `pair introduce` again and
   the far Mac makes a new code: five tries in all.
 - The far Mac needs the RoamRun app open in a logged-in session. It needs neither Xcode nor the
@@ -213,6 +216,9 @@ Without Tailscale between the two Macs, make the pairing on a Mac beside the dev
 roamrun key create iPhone ~/iphone-for-cloud.json --as cloud-mac   # beside the device: pick "cloud-mac" on it, enter the code
 roamrun key import ~/iphone-for-cloud.json                         # on the far Mac, with the RoamRun app running: saves the device and its pairing, removes the file
 ```
+
+While it waits, `key create` says on stderr, as `roamrun: pairing:` lines, the connections that come
+and why one ended before a code. They hold addresses.
 
 The file is a key. Whoever has it and reaches the device can see and operate it, so move it as you
 would a password and keep no copy. `key import` keeps the pairing only if it connects, so the

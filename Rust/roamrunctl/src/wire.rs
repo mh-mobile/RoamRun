@@ -12,10 +12,11 @@ pub const CLOSED: &str = "the host closed the connection";
 const PREFIX: &str = "rr-pair-v1 ";
 const MAX_LINE: usize = 4096;
 
-/// One reader, whoever reads: what it has taken in ahead belongs to the next line read.
+/// One reader, whoever reads: what it has taken in ahead belongs to the next line read, as does
+/// a line begun when a read's time ran out.
 pub struct Wire {
     stream: TcpStream,
-    reader: Arc<Mutex<BufReader<TcpStream>>>,
+    reader: Arc<Mutex<(BufReader<TcpStream>, Vec<u8>)>>,
 }
 
 /// Adds what has come to `line`, up to its newline: true once it is whole. One read at most, so
@@ -67,7 +68,7 @@ impl Wire {
     }
 
     pub fn over(stream: TcpStream) -> Option<Wire> {
-        let reader = Arc::new(Mutex::new(BufReader::new(stream.try_clone().ok()?)));
+        let reader = Arc::new(Mutex::new((BufReader::new(stream.try_clone().ok()?), Vec::new())));
         Some(Wire { stream, reader })
     }
 
@@ -79,24 +80,30 @@ impl Wire {
     /// something else is an error.
     pub fn read(&mut self, timeout: Duration) -> Result<String, String> {
         let until = Instant::now() + timeout;
-        let mut reader = self.reader.lock().unwrap_or_else(|e| e.into_inner());
-        let mut line = Vec::new();
+        let mut held = self.reader.lock().unwrap_or_else(|e| e.into_inner());
+        let (reader, line) = &mut *held;
         loop {
             let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
                 return Err("no answer from the host (in time)".into());
             };
             // On the reader's own handle: Windows doesn't carry a timeout over to a clone.
             reader.get_ref().set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
-            match fill(&mut *reader, &mut line) {
+            // A line begun is kept for the next read where only the time ran out.
+            let failed = match fill(reader, line) {
                 Ok(true) => break,
-                Ok(false) => {}
-                Err(e) if waiting(&e) => {}
+                Ok(false) => continue,
+                Err(e) if waiting(&e) => continue,
+                Err(e) => e,
+            };
+            line.clear();
+            return Err(match failed.kind() {
                 // Windows says "aborted" of a connection the far side dropped.
-                Err(e) if matches!(e.kind(), ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) => return Err(CLOSED.into()),
-                Err(e) if e.kind() == ErrorKind::InvalidData => return Err("the host sent a line too long to be one of ours".into()),
-                Err(e) => return Err(format!("no answer from the host ({e})")),
-            }
+                ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted => CLOSED.into(),
+                ErrorKind::InvalidData => "the host sent a line too long to be one of ours".into(),
+                _ => format!("no answer from the host ({failed})"),
+            });
         }
+        let line = std::mem::take(line);
         words(&line).ok_or_else(|| format!("the host said something else: {:?}", String::from_utf8_lossy(&line)))
     }
 
@@ -107,20 +114,19 @@ impl Wire {
     pub fn watch(&self, over: Arc<AtomicBool>, mut said: impl FnMut(Option<String>) -> bool + Send + 'static) -> Option<std::thread::JoinHandle<()>> {
         let reader = self.reader.clone();
         Some(std::thread::spawn(move || {
-            let mut reader = reader.lock().unwrap_or_else(|e| e.into_inner());
+            let mut held = reader.lock().unwrap_or_else(|e| e.into_inner());
+            let (reader, line) = &mut *held;
             if reader.get_ref().set_read_timeout(Some(Duration::from_millis(500))).is_err() {
                 said(None);
                 return;
             }
-            let mut line = Vec::new();
             while !over.load(Ordering::Relaxed) {
-                match fill(&mut *reader, &mut line) {
+                match fill(reader, line) {
                     Ok(true) => {
-                        let words = words(&line);
+                        let words = words(&std::mem::take(line));
                         if !said(words.clone()) || words.is_none() {
                             return;
                         }
-                        line.clear();
                     }
                     Ok(false) => {}
                     Err(e) if waiting(&e) => {}
@@ -272,5 +278,14 @@ mod tests {
         over.store(true, Ordering::Relaxed);
         watching.join().unwrap();
         drop(far);
+    }
+
+    #[test]
+    fn a_line_begun_when_a_read_ran_out_of_time_is_read_whole_by_the_next() {
+        let (mut wire, mut far) = ends();
+        far.write_all(b"rr-pair-v1 ended ").unwrap();
+        assert!(wire.read(Duration::from_millis(100)).is_err());
+        far.write_all(b"stopped\n").unwrap();
+        assert_eq!(wire.read(Duration::from_secs(5)).as_deref(), Ok("ended stopped"));
     }
 }

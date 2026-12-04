@@ -48,7 +48,7 @@ the tunnel and Xcode has to run again.
    (`ps -ax`). `roamrun down <name>` stops both (the app doesn't take it back).
    And with a `roamrun up <name> -d` running and the app quit: a second `roamrun up <name>`
    exits at once saying the first handles it (exit 0 when Ready or on this Wi‑Fi, 1 while it
-   is coming up or retrying), and `<name>.log` in `~/Library/Logs/RoamRun/` is not rotated.
+   is coming up or retrying), and `<name>-<the start of its id>.log` in `~/Library/Logs/RoamRun/` is not rotated.
 7. Launch options, with an app that prints `ProcessInfo.processInfo.arguments`,
    its environment and the URL it opens (or check them in the debugger):
    `roamrun run <name> --logs --arg -RRTest --arg yes --env RR_VALUE=123 --url <a URL it handles>`

@@ -344,9 +344,11 @@ final class AppCoordinator: ObservableObject {
         guard Snapshot.fakeProfiles == nil else { return }
         let written = store.written
         guard written != listWritten else { return }
-        listWritten = written
         let disk = store.load()
-        guard !store.unreadable else { return }
+        // Read again next time: making it readable leaves its date. Read in part, it isn't what the next save
+        // starts from: a device left out would be written back as this app last had it.
+        guard !store.unreadable, store.keptUnreadable == nil else { return }
+        listWritten = written
         let taken = Self.takenIn(disk: disk, saved: savedProfiles, mine: profiles)
         savedProfiles = taken.base
         guard !taken.new.isEmpty || !taken.changed.isEmpty else { return }
@@ -485,18 +487,12 @@ final class AppCoordinator: ObservableObject {
         let ip = provider == .manual ? manualIP.trimmingCharacters(in: .whitespaces) : (meshDevice?.ipv4 ?? "")
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let displayName = trimmed.isEmpty ? captured.shortHost : trimmed
-        // Same checks as the sheet, here too: two profiles for one device would collide.
-        // By UDID when remotepairingd knows the advert (instance names rotate), else the exact advert.
         let udid = advertUDIDs[captured.instanceName]
         guard !ip.isEmpty else { return .refused("Choose its VPN address.") }
-        // Against what the CLI saved meanwhile too: the save would keep both under one name.
-        if let problem = store.known(with: profiles).nameProblem(displayName) {
+        if let problem = Self.addRefusal(name: displayName, ip: ip, instanceName: captured.instanceName, udid: udid,
+                                         mine: profiles, store: store)
+        {
             return .refused(problem)
-        }
-        if let same = profiles.first(where: { $0.providerIP == ip || $0.instanceName == captured.instanceName
-                || (udid != nil && $0.udid?.caseInsensitiveCompare(udid!) == .orderedSame)
-        }) {
-            return .refused("This device is already saved as “\(same.displayName)”.")
         }
         var profile = DeviceProfile(
             displayName: displayName,
@@ -514,6 +510,24 @@ final class AppCoordinator: ObservableObject {
         profile.udid = udid
         save(new: profile)
         return .added(profile.id)
+    }
+
+    /// Same checks as the sheet, here too: two profiles for one device, or one name, would collide.
+    /// Against what the CLI saved since the list was last read too: the save would keep both.
+    /// By UDID when remotepairingd knows the advert (instance names rotate), else the exact advert.
+    nonisolated static func addRefusal(name: String, ip: String, instanceName: String, udid: String?,
+                                       mine: [DeviceProfile], store: ProfileStore) -> String?
+    {
+        // Each device as this app has it and as the file has it now (`roamrun up` may have moved it since).
+        let known = mine + store.load()
+        if let problem = known.nameProblem(name) {
+            return problem
+        }
+        guard let same = known.first(where: {
+            $0.providerIP == ip || $0.instanceName == instanceName
+                || (udid != nil && $0.udid?.caseInsensitiveCompare(udid!) == .orderedSame)
+        }) else { return nil }
+        return "This device is already saved as “\(same.displayName)”."
     }
 
     @discardableResult
@@ -622,7 +636,7 @@ final class AppCoordinator: ObservableObject {
         case .failure(let why): return .failure(why)
         case .success(let place) where place.isNew:
             guard save(new: place.profile) else {
-                deleteProfile(place.profile.id)
+                deleteProfile(place.profile.id, justAdded: true)
                 return .failure(unsaved)
             }
             return .success((place.profile, true))
@@ -735,7 +749,7 @@ final class AppCoordinator: ObservableObject {
                     do { sealedMark = try deviceControl.sealPairing(pairing, with: sealing, udid: saved.udid ?? udid)
                     } catch {
                         if isNew {
-                            deleteProfile(saved.id)
+                            deleteProfile(saved.id, justAdded: true)
                         } // added for this alone: not left behind without it
                         return .failure(.message("\(error)"))
                     }
@@ -877,7 +891,16 @@ final class AppCoordinator: ObservableObject {
         )
     }
 
-    func deleteProfile(_ id: UUID) {
+    /// `justAdded`: one added a moment ago and taken back (its save or its pairing failed); it goes whatever the file is.
+    func deleteProfile(_ id: UUID, justAdded: Bool = false) {
+        // Not while the list can't be written: it would be back at the next start, its bridge and pairing gone.
+        if !justAdded {
+            _ = store.load()
+            if store.unreadable {
+                launchWarning = Self.unreadableListWarning
+                return
+            }
+        }
         if controlPairing?
             .device == id
         {
@@ -901,17 +924,18 @@ final class AppCoordinator: ObservableObject {
         memories[id] = nil
         controlScans[id] = nil
         controlScanMisses[id] = nil
-        // Its pairing for device control goes with it, as the dialog says: added again, it is set up again.
-        if let p = profiles.first(where: {
+        let removed = profiles.first {
             $0.id == id
-        }) {
-            forgetControlPairing(p)
         }
         profiles.removeAll {
             $0.id == id
         }
         wasActiveIDs.remove(id)
-        persist()
+        // Its pairing for device control goes with it, as the dialog says: added again, it is set up again.
+        // Only once the list without it is saved: refused, it is back at the next start, and needs its pairing.
+        if persist(), let removed {
+            forgetControlPairing(removed)
+        }
     }
 
     // MARK: - Bridging
@@ -1040,12 +1064,17 @@ final class AppCoordinator: ObservableObject {
     }
 
     nonisolated private static func deviceTypes() -> [String: String] {
-        guard let devices = Proc.devicectl(["list", "devices"], timeout: 30)?["devices"] as? [[String: Any]]
-        else { return [:] }
+        deviceTypes(in: Proc.devicectl(["list", "devices"], timeout: 30))
+    }
+
+    /// Real devices' types (iPhone, iPad…) by UDID, from `devicectl list devices`' result.
+    nonisolated static func deviceTypes(in result: [String: Any]?) -> [String: String] {
         var types: [String: String] = [:]
-        for d in devices {
-            guard let h = d["hardwareProperties"] as? [String: Any], h["reality"] as? String == "physical",
-                  let u = h["udid"] as? String, let t = h["deviceType"] as? String else { continue }
+        for d in result?["devices"] as? [[String: Any]] ?? [] {
+            guard Proc.deviceField(d, "hardware", "fidelity", before: ("hardwareProperties", "reality")) == "physical",
+                  let u = Proc.deviceField(d, "hardware", "udid", before: ("hardwareProperties", "udid")),
+                  let t = Proc.deviceField(d, "hardware", "productFamily", before: ("hardwareProperties", "deviceType"))
+            else { continue }
             types[u.uppercased()] = t
         }
         return types
@@ -1721,7 +1750,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     nonisolated static var unreadableListWarning: String {
-        "RoamRun couldn't read its saved devices (profiles.json in \(ProfileStore.directory.path)), so the list starts empty and nothing is saved over the file. Check its permissions, then reopen RoamRun."
+        "RoamRun couldn't read its saved devices (profiles.json in \(ProfileStore.directory.path)), or keep a copy of the damaged file, so nothing is saved over it. Check its permissions, then reopen RoamRun."
     }
 
     nonisolated static var saveFailedWarning: String {
@@ -1772,7 +1801,7 @@ final class AppCoordinator: ObservableObject {
             return true
         }
         logStore.log("couldn't save the device list to \(ProfileStore.directory.path)")
-        launchWarning = Self.saveFailedWarning
+        launchWarning = store.unreadable ? Self.unreadableListWarning : Self.saveFailedWarning
         return false
     }
 

@@ -7,6 +7,170 @@ import Testing
 
 private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
+/// Holds whoever waits until it is opened.
+private actor HeldUntilOpened {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var opened = false
+
+    func wait() async {
+        if opened {
+            return
+        }
+        await withCheckedContinuation {
+            continuation = $0
+        }
+    }
+
+    func open() {
+        opened = true
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+extension TimingSensitive.RelayOnLocalhost {
+    /// A rename while start() still looks for the device's address is kept, with the address it found.
+    @MainActor @Test func aRenameWhileTheAddressIsLookedUpIsKept() async {
+        let dir = scratchDir(), record = FakeRecord(), watcher = FakeWatcher()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gate = HeldUntilOpened(), checks = Counter()
+        var p = inertProfile("Before")
+        p.providerHostName = "phone"
+        var env = inertEnv(record: record, watcher: watcher)
+        env.checkTCP = { _, _ in
+            checks.bump()
+            await gate.wait()
+            return false
+        }
+        env.listDevices = {
+            [MeshDevice(id: "phone", name: "phone", os: "iOS", ips: ["127.0.0.2"], online: true)]
+        }
+        env.answers = { _ in
+            true
+        }
+        let bridge = ProxyBridge(profile: p, statusDir: dir, statusLive: { _ in
+            true
+        }, env: env)
+        defer { bridge.stop() }
+        var saved: DeviceProfile?
+        bridge.onProfileChange = {
+            saved = $0
+        }
+        let pending = Task {
+            await bridge.start(.manual)
+        }
+        #expect(await eventuallyOnMain {
+            checks.value == 1
+        })
+        bridge.rename("After")
+        await gate.open()
+        await pending.value
+        #expect(bridge.status == .waiting && bridge.profile.providerIP == "127.0.0.2")
+        #expect(bridge.profile.displayName == "After" && saved?.displayName == "After")
+        #expect(saved?.providerIP == "127.0.0.2")
+    }
+
+    /// The tunnel port a device reported stays its own when another device's next window covers it.
+    @MainActor @Test func aReportedTunnelPortIsntTakenByAnotherDevicesLookahead() async throws {
+        var other = inertProfile("B")
+        other.providerIP = "127.0.0.2"
+        let a = Rig(inertProfile("A")), b = Rig(other)
+        b.world.answering = ["127.0.0.2"]
+        defer { a.done()
+            b.done()
+        }
+        await a.bridge.start(.manual)
+        await b.bridge.start(.manual)
+        let base = freeBase(in: 30000 ... 31999, count: 40)
+        a.bridge.onTunnelPortDiscovered(base, localIP: "127.0.0.1")
+        try #require(await eventuallyOnMain {
+            a.bridge.tunnelRelayPorts.count == 17 && a.bridge.bindsInFlight == 0
+        })
+        b.bridge.onTunnelPortDiscovered(base + 5, localIP: "127.0.0.1")
+        try #require(await eventuallyOnMain {
+            b.bridge.tunnelRelayPorts.count == 17 && b.bridge.bindsInFlight == 0
+        })
+        #expect(!a.bridge.tunnelRelayPorts.contains(base + 5))
+        // A retries on its next port while B's tunnel is still idle.
+        a.bridge.onTunnelPortDiscovered(base + 1, localIP: "127.0.0.1")
+        try #require(await eventuallyOnMain {
+            a.bridge.tunnelRelayPorts.contains(base + 17) && a.bridge.bindsInFlight == 0
+        })
+        #expect(b.bridge.tunnelRelayPorts.contains(base + 5))
+        #expect(!a.bridge.tunnelRelayPorts.contains(base + 5))
+        // A's own device then reports that very port: the newest report wins.
+        a.bridge.onTunnelPortDiscovered(base + 5, localIP: "127.0.0.1")
+        #expect(await eventuallyOnMain {
+            a.bridge.tunnelRelayPorts.contains(base + 5) && a.bridge.bindsInFlight == 0
+        })
+        #expect(!b.bridge.tunnelRelayPorts.contains(base + 5))
+    }
+}
+
+/// Tunnel ports found faster than their relays open: the windows passed by give way to the newest.
+@MainActor @Test func aBurstOfTunnelPortsKeepsTheNewestWindow() async {
+    let rig = Rig()
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    let base = freeBase(in: 39_000 ... 39_600, count: 200) // above the bridges' bands (Ports), under the relays' own
+    for offset in [0, 50, 100, 150] {
+        rig.bridge.onTunnelPortDiscovered(base + UInt16(offset), localIP: "127.0.0.1")
+    }
+    let newest = base + 150
+    #expect(await eventuallyOnMain {
+        rig.bridge.tunnelRelayPorts.contains(newest)
+    })
+    #expect(rig.bridge.tunnelRelayPorts.isSubset(of: Set((newest - 32) ... (newest + 16))))
+}
+
+/// Waiting with its old address silent: Tailscale's name for the device is looked up, and another
+/// address under it fails the bridge, so that the retry moves it there.
+@MainActor @Test func aWaitingBridgeFollowsItsNameToANewAddress() async {
+    var p = inertProfile("iPhone")
+    p.providerHostName = "iphone"
+    let rig = Rig(p)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.status == .waiting)
+    rig.world.answering = ["127.0.0.2"]
+    rig.world.advertAnswers = true
+    rig.world.peers = [MeshDevice(id: "1", name: "iphone", os: "iOS", ips: ["127.0.0.2"], online: true)]
+    for n in 1 ... 2 {
+        rig.world.now += 61
+        rig.bridge.tick()
+        #expect(rig.record.renewed == n)
+    }
+    rig.world.now += 61
+    rig.bridge.tick()
+    #expect(await eventuallyOnMain {
+        rig.bridge.status == .error
+    })
+    await rig.bridge.start(.retry)
+    #expect(rig.bridge.status == .waiting && rig.bridge.profile.providerIP == "127.0.0.2")
+}
+
+/// The name given to another device while this one, renamed, keeps its address: it didn't move, it sleeps.
+@MainActor @Test func aWaitingBridgeStaysWhereItsAddressIsStillAPeers() async {
+    var p = inertProfile("iPhone")
+    p.providerHostName = "iphone"
+    let rig = Rig(p)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    rig.world.answering = ["127.0.0.2"] // its own port silent, asleep
+    rig.world.peers = [
+        MeshDevice(id: "1", name: "iphone-1", os: "iOS", ips: [p.providerIP], online: false),
+        MeshDevice(id: "2", name: "iphone", os: "iOS", ips: ["127.0.0.2"], online: true),
+    ]
+    for n in 1 ... 3 {
+        rig.world.now += 61
+        rig.bridge.tick()
+        #expect(await eventuallyOnMain {
+            rig.record.renewed == n
+        })
+    }
+    #expect(rig.bridge.status == .waiting && rig.bridge.profile.providerIP == p.providerIP)
+}
+
 @Test func bridgingIgnoresAnAdvertLearnedBeforeLeaving() {
     // Learned at home at t0, bridge went active at t0+20 after leaving: not proof of home.
     let seen = (instance: "HOME-ADVERT", at: t0)
@@ -911,7 +1075,10 @@ func claimOutcomes(_ c: ClaimCase) async {
 @MainActor @Test(arguments: [TailscaleClient.Ping.noPong, .couldNotRun("no tailscale CLI"), .pong])
 func renewalsWhileWaiting(ping: TailscaleClient.Ping) async {
     let meshReachesIt = ping == .pong // today a ping that couldn't run counts as no answer (2b changes that)
-    let rig = Rig()
+    var p = inertProfile("iPhone")
+    p.providerHostName = "iphone" // still at its address on Tailscale: asleep, not moved
+    let rig = Rig(p)
+    rig.world.peers = [MeshDevice(id: "1", name: "iphone", os: "iOS", ips: ["127.0.0.1"], online: true)]
     defer { rig.done() }
     await rig.bridge.start(.manual)
     #expect(rig.bridge.status == .waiting)

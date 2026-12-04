@@ -30,14 +30,16 @@ final class ProfileStore {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    /// Set when profiles.json couldn't be read and was kept aside under this name.
+    /// Set when profiles.json couldn't be read in full and was kept aside under this name, as of the last load.
     private(set) var keptUnreadable: URL?
-    /// profiles.json is there but couldn't be read at all (permissions, I/O), as of
-    /// the last load. Nothing may be written then: the list it would replace is unseen.
+    /// profiles.json is there but couldn't be read at all (permissions, I/O), or was malformed
+    /// and couldn't be copied aside, as of the last load. Nothing may be written then: the
+    /// list it would replace is unseen.
     private(set) var unreadable = false
 
     func load() -> [DeviceProfile] {
         unreadable = false
+        keptUnreadable = nil
         let data: Data
         do { data = try Data(contentsOf: url) }
         catch CocoaError.fileReadNoSuchFile { return [] }
@@ -68,10 +70,14 @@ final class ProfileStore {
         }) {
             keptUnreadable = same
         } else {
-            let copy = url.appendingPathExtension("unreadable-\(Int(Date.now.timeIntervalSince1970))")
-            if (try? fm.copyItem(at: url, to: copy)) != nil {
-                keptUnreadable = copy
+            let copy = url.appendingPathExtension(
+                "unreadable-\(Int(Date.now.timeIntervalSince1970))-\(UUID().uuidString.prefix(8))"
+            )
+            guard (try? fm.copyItem(at: url, to: copy)) != nil else {
+                unreadable = true // no copy: nothing may be written over the only one, but what decodes is read
+                return salvaged ?? []
             }
+            keptUnreadable = copy
         }
         return salvaged ?? []
     }

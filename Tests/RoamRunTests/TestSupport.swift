@@ -314,6 +314,7 @@ final class StandInDevice: ControlledDevice, @unchecked Sendable {
     var connectFailing: Error?
     func connect() throws {
         count("connect")
+        defer { count("connectEnded") }
         connectBegan.signal()
         held(connectHold)
         if let connectFailing {

@@ -160,6 +160,31 @@ private func endpointV6(_ port: Int) -> String {
     #expect(CLI.tunnelState(in: result, udid: phoneB) == nil)
 }
 
+/// devicectl from Xcode 27 on (JSON version 5) lists a device's fields under `properties` and deprecates the older
+/// dictionaries (`connectionProperties`' `tunnelState` is `connection.state`): those are read first, the older ones
+/// without them.
+@Test func devicectlsPropertiesAreReadBeforeTheDeprecatedFields() {
+    let device: [String: Any] = [
+        "properties": [
+            "hardware": ["udid": phoneA, "fidelity": "physical", "productFamily": "iPad"],
+            "connection": ["state": "connected"],
+        ],
+        // As a later devicectl may leave them, or never fill them again.
+        "hardwareProperties": ["udid": phoneB, "reality": "simulated", "deviceType": "iPhone"],
+        "connectionProperties": ["tunnelState": "disconnected"],
+    ]
+    var onlyNew = device
+    onlyNew["hardwareProperties"] = nil
+    onlyNew["connectionProperties"] = nil
+    for d in [device, onlyNew] {
+        #expect(CLI.tunnelState(in: ["devices": [d]], udid: phoneA) == "connected")
+        #expect(AppCoordinator.deviceTypes(in: ["devices": [d]]) == [phoneA.uppercased(): "iPad"])
+    }
+    let old: [String: Any] = ["hardwareProperties": ["udid": phoneB, "reality": "physical", "deviceType": "iPhone"]]
+    #expect(AppCoordinator.deviceTypes(in: ["devices": [old]]) == [phoneB.uppercased(): "iPhone"])
+    #expect(AppCoordinator.deviceTypes(in: nil).isEmpty)
+}
+
 @Test func appendedEndpointFieldsStillYieldThePort() {
     let line = "remotepairingd[1950:1] tunnel-9: Got tunnel endpoint: '10.0.0.2:5000', includePeerToPeer: false, protocol: tcp"
     #expect(ports([(line, 0)]).first?.0 == 5000)

@@ -382,6 +382,23 @@ extension CLI {
             .joined(separator: "\n"))
     }
 
+    /// What came to the pairing's listener and wasn't said yet (`said`: how many lines of each attempt were).
+    nonisolated static func noteArrivals(_ lines: [String]?, of attempt: String,
+                                         said: OSAllocatedUnfairLock<[String: Int]>,
+                                         to out: (String) -> Void = {
+                                             note($0)
+                                         })
+    {
+        let new = said.withLock { said in
+            let new = (lines ?? []).dropFirst(said[attempt, default: 0])
+            said[attempt, default: 0] += new.count
+            return Array(new)
+        }
+        for line in new {
+            out("Pairing: \(line)")
+        }
+    }
+
     /// `pair control --with`: the app here makes a pairing of its own for device control with a
     /// device the one Mac named introduces; this carries between the two. No code is shown here.
     static func offerControlPairing(with home: String, peer peerName: String?, qr: Bool = false) async -> Never {
@@ -465,6 +482,7 @@ extension CLI {
         let client = TailscaleClient.fromSettings()
         let said = OSAllocatedUnfairLock<String?>(initialState: nil), met = OSAllocatedUnfairLock(initialState: false)
         let waitedAgain = OSAllocatedUnfairLock(initialState: false)
+        let arrivals = OSAllocatedUnfairLock<[String: Int]>(initialState: [:])
         let far = PairByName.FarControl(
             peer: peer,
             owner: {
@@ -519,9 +537,11 @@ extension CLI {
                 return .offer(offer, attempt: attempt.uuidString)
             },
             status: { id in
-                status(of: UUID(uuidString: id).flatMap {
+                let r = UUID(uuidString: id).flatMap {
                     asked("pair-status", $0)
-                })
+                }
+                noteArrivals(r?.notes, of: id, said: arrivals)
+                return status(of: r)
             },
             cancel: { id in
                 _ = UUID(uuidString: id).map {
@@ -545,7 +565,7 @@ extension CLI {
                     }
                     note("\(other.dnsName) connected.")
                 case .offerSent(let id): note(
-                        "\(other.dnsName) has this Mac's offer and announces it to the device. Waiting for the device (9 minutes at most). Attempt \(id)."
+                        "\(other.dnsName) has this Mac's offer and announces it to the device\(itself ? "" : "; it may try the pairing's port once first"). Waiting for the device (9 minutes at most). Attempt \(id)."
                     )
                 case .again:
                     waitedAgain.withLock {
@@ -569,6 +589,7 @@ extension CLI {
             $0
         }
         let last = asked("pair-status", attempt)
+        noteArrivals(last?.notes, of: attempt.uuidString, said: arrivals)
         let more = said.withLock {
             $0
         } ?? last?.error

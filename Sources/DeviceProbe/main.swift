@@ -39,7 +39,9 @@ if verb == "pair" {
         let name = args.count > 1 ? args[1] : "RoamRun (\(Host.current().localizedName ?? "Mac"))"
         let pairing = try DevicePairing(name: name, host: name)
         print("waiting: pick \"\(pairing.name)\" on the device")
-        let paired = try pairing.accept {
+        let paired = try pairing.accept(note: {
+            print($0)
+        }) {
             print("code: \($0)")
         }
         // As it is, its owner's only: a developer's tool, the file is theirs to look after.

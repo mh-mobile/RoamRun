@@ -531,13 +531,13 @@ final class ProxyBridge: ObservableObject {
 
     /// Takes `port` from the other bridges here that hold it only as an idle
     /// lookahead. True if one gave it up.
-    private static func claim(_ port: UInt16, by me: ProxyBridge) -> Bool {
+    private static func claim(_ port: UInt16, by me: ProxyBridge, observed: Bool) -> Bool {
         all.allObjects
             .filter {
                 $0 !== me
             }
             .reduce(false) {
-                $1.yield(port) || $0
+                $1.yield(port, observed: observed) || $0
             }
     }
 
@@ -590,7 +590,7 @@ final class ProxyBridge: ObservableObject {
         for bridge in all.allObjects {
             let n = (lo ... hi)
                 .filter {
-                    bridge.yield($0)
+                    bridge.yield($0, observed: $0 == lo)
                 }
                 .count
             if n >
@@ -606,10 +606,11 @@ final class ProxyBridge: ObservableObject {
         return given
     }
 
-    /// Another device's bridge found `port` to be its tunnel: let it go, unless a
-    /// connection runs on it (then it is this device's after all).
-    private func yield(_ port: UInt16) -> Bool {
-        guard port != localPort, coveredPorts.contains(port) else { return false }
+    /// Another device's bridge found `port` to be its tunnel (`observed`), or holds it ahead: let it go,
+    /// unless a connection runs on it, or it is held only ahead and this device last reported it (then
+    /// it is this device's after all).
+    private func yield(_ port: UInt16, observed: Bool) -> Bool {
+        guard port != localPort, observed || port != lastTunnelPort, coveredPorts.contains(port) else { return false }
         if let relay = tunnelRelays[port] {
             guard relay.openCount == 0 else { return false }
             relay.stop()
@@ -669,7 +670,7 @@ final class ProxyBridge: ObservableObject {
         let window = port ... UInt16(min(Int(port) + 16, Int(UInt16.max)))
         yielded.subtract(window)
         let handedOver = Set(window.filter {
-            Self.claim($0, by: self)
+            Self.claim($0, by: self, observed: $0 == port)
         })
         if !handedOver.isEmpty {
             log(
@@ -786,10 +787,16 @@ final class ProxyBridge: ObservableObject {
             coveredPorts.remove(port)
             reaped.insert(port)
         }
-        if !reaped
-            .isEmpty
-        {
-            log("closed \(reaped.count) idle tunnel relays outside \(window.lowerBound)-\(window.upperBound)")
+        // Binds still under way out there are let go too: counted, they'd keep the newest window under the cap.
+        let opening = coveredPorts.filter {
+            $0 != localPort && tunnelRelays[$0] == nil && !window.contains(Int($0))
+        }
+        coveredPorts.subtract(opening)
+        yielded.formUnion(opening)
+        if !reaped.isEmpty || !opening.isEmpty {
+            log(
+                "closed \(reaped.count) idle tunnel relays outside \(window.lowerBound)-\(window.upperBound), \(opening.count) still opening"
+            )
         }
         return reaped
     }
@@ -1080,12 +1087,7 @@ final class ProxyBridge: ObservableObject {
             // Followed only once RemotePairing answers there: a name Tailscale gave to another
             // device would otherwise be saved over this one's address, for the app and the CLI.
             // ponytail: the handshake doesn't say which device it is; same-named iPhones can still swap.
-            // One name, one device: a name two peers have (host names without MagicDNS; a device shared
-            // in from another tailnet) isn't followed.
-            let named = peers.filter {
-                $0.name == p.providerHostName
-            }
-            if named.count == 1, let ip = named[0].ipv4, ip != p.providerIP {
+            if let ip = HomeRule.newAddress(of: p.providerHostName, besides: p.providerIP, in: peers) {
                 let at = NWEndpoint.hostPort(host: .init(ip), port: .init(rawValue: p.remotePairingPort) ?? 49152)
                 if await env.answers(at) {
                     log("\(p.providerHostName) has a new address: \(p.providerIP) → \(ip)")
@@ -1193,12 +1195,28 @@ final class ProxyBridge: ObservableObject {
             stuckRenewals = 0
             let gen = generation
             let ip = profile.providerIP
+            let name = profile.providerHostName
             Task {
-                // Port closed while the device answers Tailscale: it moved. Asleep: keep waiting.
-                guard !(await env.checkTCP(ip, profile.remotePairingPort)),
-                      profile.providerID == MeshProvider.tailscale.rawValue,
-                      await pingDevice(ip) == .pong,
-                      gen == generation, state.isActive, !phoneConnected, !tunnelCarriesTraffic
+                // Port closed while the device answers Tailscale: it moved. Silent there too, it moved
+                // when Tailscale gives its name another address. Otherwise asleep: keep waiting.
+                var moved = false
+                if !(await env.checkTCP(ip, profile.remotePairingPort)),
+                   profile.providerID == MeshProvider.tailscale.rawValue
+                {
+                    if await pingDevice(ip) == .pong {
+                        moved = true
+                    } else if !name.isEmpty {
+                        let list = env.listDevices
+                        let peers = await Blocking.run {
+                            try? list()
+                        } ?? []
+                        // Not where a peer still has its address: the name went to another device, it didn't move.
+                        moved = !peers.contains {
+                            $0.ips.contains(ip)
+                        } && HomeRule.newAddress(of: name, besides: ip, in: peers) != nil
+                    }
+                }
+                guard moved, gen == generation, state.isActive, !phoneConnected, !tunnelCarriesTraffic
                 else {
                     if gen == generation, state.isActive, !phoneConnected {
                         dnsProxy.renew()
@@ -1653,6 +1671,16 @@ enum HomeRule {
     /// unless it is paused on cellular, however long (2b: F1).
     static func relocatesWhenStuck(renewals: Int, paused: Bool) -> Bool {
         renewals >= 3 && !paused
+    }
+
+    /// The address of the one peer Tailscale gives `name`, when it isn't `ip`. One name, one device:
+    /// a name two peers have (host names without MagicDNS; a device shared in from another tailnet) isn't followed.
+    static func newAddress(of name: String, besides ip: String, in peers: [MeshDevice]) -> String? {
+        let named = peers.filter {
+            $0.name == name
+        }
+        guard named.count == 1, let found = named[0].ipv4, found != ip else { return nil }
+        return found
     }
 
     /// A live `roamrun up` holds this device's entry, in any state: the app's

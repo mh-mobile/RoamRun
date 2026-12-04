@@ -1771,6 +1771,7 @@ dependencies = [
  "idevice",
  "ns-keyed-archive",
  "plist",
+ "socket2",
  "tokio",
  "uuid",
 ]

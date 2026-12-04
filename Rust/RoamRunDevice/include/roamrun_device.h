@@ -195,9 +195,14 @@ RRPairing *rr_pairing_listen_on(const char *name, const char *model, const char 
  * in the answer, never on disk: the JSON is {"ok":true,"udid":…,"name":…,"model":…,
  * "pairing":…} (a property list's text, holding this side's private key); otherwise
  * {"ok":false,"error":…}. Free with rr_string_free.
+ * `note` is NULL, or is called as `code` is with a line for a log: what is listened on, the
+ * connections that come (forty at most, and as many turned away), that one asked for a code, and
+ * why one ended before that. No line holds the code or a key; they do hold addresses. It is called
+ * where the pairing is made: one that blocks holds it up.
  */
 char *rr_pairing_accept(RRPairing *pairing,
-                        void (*code)(const char *code, void *context), void *context);
+                        void (*code)(const char *code, void *context),
+                        void (*note)(const char *line, void *context), void *context);
 
 /** Makes a running rr_pairing_accept return. Any thread. */
 void rr_pairing_cancel(RRPairing *pairing);

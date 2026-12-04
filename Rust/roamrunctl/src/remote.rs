@@ -181,15 +181,17 @@ impl Relay {
         let begun = self.call_by("install", json!({ "device": name, "upload": upload, "sha256": sha256 }), deadline)?;
         note!("{begun}");
         // Asked of by its id: another caller's install on the device meanwhile, of the same app even, isn't taken for this one.
-        let id = install_id(&begun).ok_or("the relay doesn't say which install this is (it needs roamrunctl 0.9.0 or later): not waited for")?;
+        let id = install_id(&begun, name).ok_or("the relay doesn't say which install this is (it needs roamrunctl 0.9.0 or later): not waited for")?;
         loop {
             std::thread::sleep(EVERY);
             if Instant::now() >= until {
                 return Err(format!("not in after {} s: the relay goes on with it, and install_status there says how it ends", began.elapsed().as_secs()));
             }
             let said = self.call_by("install_status", json!({ "device": name, "install": id }), deadline)?;
+            // Going on is said first: the device's name may hold what is said of an end.
+            if said.starts_with("installing ") { continue }
             if said.contains(" is installed on ") { return Ok((said, bundle)) }
-            if !said.starts_with("installing ") { return Err(said) }
+            return Err(said);
         }
     }
 }
@@ -289,9 +291,12 @@ fn sha256_of(path: &Path) -> Result<String, String> {
     Ok(sha2::Digest::finalize(hash).iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The id in what `install` answered: "… (install <id>) …".
-fn install_id(begun: &str) -> Option<&str> {
-    begun.split_once("(install ").and_then(|(_, rest)| rest.split_once(')')).map(|(id, _)| id).filter(|id| !id.is_empty())
+/// The id in what `install` answered: "… on <name> (install <id>) …", or "… on <name> began (install <id>) …" from a
+/// Mac, whose device names may hold parentheses: read after the name, which the Mac takes in any case.
+fn install_id<'a>(begun: &'a str, name: &str) -> Option<&'a str> {
+    let named = |rest: &str| rest.get(..name.len()).is_some_and(|said| said.to_lowercase() == name.to_lowercase()) && rest[name.len()..].starts_with(' ');
+    let after = begun.match_indices(" on ").map(|(at, on)| &begun[at + on.len()..]).find(|rest| named(rest)).map_or(begun, |rest| &rest[name.len()..]);
+    after.split_once("(install ").and_then(|(_, rest)| rest.split_once(')')).map(|(id, _)| id).filter(|id| !id.is_empty())
 }
 
 /// The connection, read and written until `.1`, then failing: an upload or an answer that would go on past the deadline stops.
@@ -392,10 +397,15 @@ mod tests {
 
     #[test]
     fn an_install_is_known_by_the_id_it_was_answered_with() {
-        assert_eq!(install_id("installing a.b (1 MB) on phone (install 0f3a), for 315 s at most"), Some("0f3a"));
-        assert_eq!(install_id("installing a.b (1 MB) on phone, for 315 s at most"), None);
-        assert_eq!(install_id("(install )"), None);
-        assert_eq!(install_id(&crate::mcp::begun("a.b", 1, "phone", "3f2a9c0e1b7d4a65", Duration::from_secs(315))), Some("3f2a9c0e1b7d4a65"));
+        assert_eq!(install_id("installing a.b (1 MB) on phone (install 0f3a), for 315 s at most", "phone"), Some("0f3a"));
+        assert_eq!(install_id("installing a.b (1 MB) on phone, for 315 s at most", "phone"), None);
+        assert_eq!(install_id("(install )", "phone"), None);
+        assert_eq!(install_id(&crate::mcp::begun("a.b", 1, "phone", "3f2a9c0e1b7d4a65", Duration::from_secs(315)), "phone"), Some("3f2a9c0e1b7d4a65"));
+        // As the Mac's RoamRun answers, whose names may hold parentheses.
+        let mac = |name: &str| format!("installing a.b (1 MB) on {name} began (install 3f2a9c0e1b7d4a65): ask install_status with that id now and then");
+        for (name, asked) in [("iPhone", "iPhone"), ("iPhone (install test)", "iPhone (install test)"), ("iPhone (install test)", "iphone (INSTALL test)")] {
+            assert_eq!(install_id(&mac(name), asked), Some("3f2a9c0e1b7d4a65"), "{asked}");
+        }
     }
 
     #[test]
@@ -732,5 +742,26 @@ mod tests {
         let (at, _) = scripted(vec![hello("roamrun"), listing(&["ota"]), uploaded(&sha256), (503, String::new())]);
         let said = Relay::server(&at.to_string(), None).unwrap().ota(&path, false, Some(20)).err().unwrap_or_default();
         assert!(!said.contains("may have been stored"), "{said}");
+    }
+
+    /// An install is waited for until install_status says it is in, whatever the device's name says.
+    #[test]
+    fn an_install_going_on_isnt_taken_for_done_by_the_device_name() {
+        use base64::Engine as _;
+        // A stored ZIP with Payload/App.app/Info.plist, naming io.example.app.
+        let archive = "UEsDBBQAAAAAAAAAIVyagvQnewAAAHsAAAAaAAAAUGF5bG9hZC9BcHAuYXBwL0luZm8ucGxpc3Q8P3htbCB2ZXJzaW9uPSIxLjAiPz48cGxpc3QgdmVyc2lvbj0iMS4wIj48ZGljdD48a2V5PkNGQnVuZGxlSWRlbnRpZmllcjwva2V5PjxzdHJpbmc+aW8uZXhhbXBsZS5hcHA8L3N0cmluZz48L2RpY3Q+PC9wbGlzdD5QSwECFAMUAAAAAAAAACFcmoL0J3sAAAB7AAAAGgAAAAAAAAAAAAAAgAEAAAAAUGF5bG9hZC9BcHAuYXBwL0luZm8ucGxpc3RQSwUGAAAAAAEAAQBIAAAAswAAAAAA";
+        let (path, _) = ipa();
+        std::fs::write(&path, base64::engine::general_purpose::STANDARD.decode(archive).unwrap()).unwrap();
+        let sha256 = sha256_of(&path).unwrap();
+        for name in ["iPhone", "iPhone is installed on desk"] {
+            let begun = format!("installing io.example.app (1 MB) on {name} began (install abc123): ask install_status with that id now and then");
+            let going = format!("installing io.example.app on {name} (1 s so far): nothing else is done on it until that ends. install_status says how it goes");
+            let done = format!("io.example.app is installed on {name} (1 MB in 2 s)");
+            let (at, seen) = scripted(vec![uploaded(&sha256), said(&begun, false), said(&going, false), said(&done, false)]);
+            let result = Relay::new(&at.to_string(), None).unwrap().install(name, &path, Some(10));
+            assert_eq!(result, Ok((done, "io.example.app".to_string())), "{name}");
+            assert!(seen.lock().unwrap()[2].contains(r#""install":"abc123""#), "{name}");
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
