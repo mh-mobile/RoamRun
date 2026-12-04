@@ -237,7 +237,7 @@ pub fn serve_https(https: u16, target: &str) -> Result<serde_json::Value, String
     let need = "HTTPS certificates may need turning on for the tailnet (the admin console's DNS page)";
     match (said, ours) {
         // Another path set at view's name meanwhile: `off` would take it too, so neither is taken.
-        (Ok(_), Ok(true)) if !handed_alone(&status.clone()?, https, target)? => Err(format!("port {https} was given another path too as view served it: left as it is (`tailscale serve status`)")),
+        (Ok(_), Ok(true)) if !handed_alone(&status.clone()?, https, target)? => Err(format!("port {https} was given another path too as view served it: left as it is (`tailscale serve status`; only if nothing else is wanted at port {https}, `tailscale serve --https={https} off` removes every path there)")),
         (Ok(_), Ok(true)) => at_port(&status?, https),
         (Ok(said), Ok(false)) => Err(format!("tailscale serve didn't serve port {https} for view{}; {need}", if said.trim().is_empty() { String::new() } else { format!(": {}", said.trim()) })),
         // Served, as serve said, and its status not readable: taken off, not left for the next start to find.
@@ -287,7 +287,7 @@ fn at_port(out: &str, https: u16) -> Result<serde_json::Value, String> {
 const SERVE_WITHIN: Duration = Duration::from_secs(20);
 
 fn serve_port_free(out: &str, https: u16) -> Result<(), String> {
-    if served(out, https)? { return Err(format!("port {https} is served already (tailscale serve status): pick another for --https")) }
+    if served(out, https)? { return Err(format!("port {https} is served already (tailscale serve status): pick another for --https. If it shows only a proxy to http://127.0.0.1:… there, left by a view that was killed, `tailscale serve --https={https} off` takes it off")) }
     Ok(())
 }
 

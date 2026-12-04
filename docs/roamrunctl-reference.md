@@ -491,6 +491,8 @@ connection goes, start view again. Sound comes only from a Mac.
   included (T3 Code's gave it `VideoDecoder` there). A port `tailscale serve` already serves is
   refused. Where `tailscale serve` doesn't serve the port (HTTPS not turned on for the tailnet, say)
   or doesn't answer within 20 s, view stops with what it printed (and takes off a port it did serve).
+  If another path was added to the port while view was starting, view stops and leaves the port as it is
+  (`tailscale serve status` shows it).
   The rest of `tailscale serve` is left as it is; at Ctrl-C that port alone is taken
   off it (a view that is killed leaves it: `tailscale serve --https=<port> off`), unless anything was
   set at that port meanwhile (another path, another app, Funnel): then it is left, and Ctrl-C says so.
@@ -556,7 +558,8 @@ connection goes, start view again. Sound comes only from a Mac.
 - Frame acknowledgements and receiver reports (every 50 ms) go back to the device, as idevice's
   `build_frame_ack` and `build_rctl` document them; `ROAMRUNCTL_VIEW_FEEDBACK=off` sends neither,
   to compare.
-- From the page: a click is a tap, a drag a swipe (50 to 5000 ms), and a press held still for
+- From the page (with a mouse or a pen, only the main button without Control acts: a right click, a
+  Control-click or a pen's side button sends nothing): a click is a tap, a drag a swipe (50 to 5000 ms), and a press held still for
   0.5 s or more a long press (a swipe that doesn't move, as long as it was held); two fingers pinch
   (how much closer or further apart they end, and how far they turn, about where they began), sent
   as the first lifts; three or more send nothing. A key is typed (what a US keyboard types, Return

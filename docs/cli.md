@@ -115,6 +115,6 @@ run `roamrun init` again; `roamrun status` and `roamrun doctor` say so when a sk
 put there with `--output-dir`, run the same command again. If another tool manages your skills, pin it to your RoamRun's release, for
 example `gh skill install mh-mobile/RoamRun roamrun --pin "v$(roamrun --version | cut -d" " -f2)"`.
 
-The skill covers connecting the device (`roamrun up -d`, then `roamrun status --wait 60 --json`
+The skill covers connecting the device (`roamrun up <name> -d`, then `roamrun status <name> --wait 60 --json`
 for the UDID), screenshots, and what only a person can do, such as unlocking the device. Exit codes
 are 0 for ready, 1 for not ready or failed, and 2 for a usage error.
