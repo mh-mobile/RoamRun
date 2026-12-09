@@ -227,7 +227,7 @@ final class PairLink: @unchecked Sendable {
 
     /// An address alone doesn't say which interface a packet came in on: a host on the LAN with a
     /// route to it reaches a socket bound only to the address.
-    fileprivate static func tie(_ fd: Int32, to interface: String?) -> Bool {
+    static func tie(_ fd: Int32, to interface: String?) -> Bool {
         guard let interface else { return true }
         var index = if_nametoindex(interface)
         return index != 0 && setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, socklen_t(MemoryLayout<UInt32>.size)) == 0

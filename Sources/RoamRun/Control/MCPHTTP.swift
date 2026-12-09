@@ -536,6 +536,15 @@ final class MCPHTTP: @unchecked Sendable {
         guard fd >= 0 else { throw Failure(description: "no socket") }
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        // Only what comes in on the interface that has `ip` (Tailscale's), not a LAN host's packet routed to it.
+        let on = InterfaceMonitor.ipv4Addresses()
+            .first {
+                $0.value == ip
+            }?.key
+        guard PairLink.tie(fd, to: on) else {
+            close(fd)
+            throw Failure(description: "can't tie the socket to \(on ?? ip)")
+        }
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
