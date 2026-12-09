@@ -229,7 +229,7 @@ final class ProxyBridge: ObservableObject {
         stuckRenewals = 0
         unrecognizedSince = nil
         otherDeviceSince = nil
-        nameTaken = false
+        registeredAs = nil
         lastTunnelPort = nil
         activatedAt = .distantFuture
         if policy.clearsScanPause {
@@ -812,7 +812,7 @@ final class ProxyBridge: ObservableObject {
     /// dialed it. Burn that attempt ourselves so the lookahead relays are up
     /// before the user's first Run.
     private func onDeviceReachable(instance: String, udid: String) {
-        guard instance == profile.instanceName else {
+        guard instance == profile.instanceName || instance == registeredAs else {
             // The device's own advert, seen live while bridging: lets isHome skip `log show`.
             if let mine = self.udid, udid.caseInsensitiveCompare(mine) == .orderedSame {
                 seenAdvert = (instance, env.now())
@@ -1461,15 +1461,20 @@ final class ProxyBridge: ObservableObject {
     /// another Mac bridging the device here does that, and its own record still works for it.
     /// But what remotepairingd reports for the name may be the other record's: no UDID is learned from it.
     private func recordRenamed(_ got: String, gen: Int) {
-        guard gen == generation, !nameTaken else { return }
-        nameTaken = true
+        guard gen == generation, registeredAs == nil else { return }
+        registeredAs = got
         log(
             "Bonjour name \(profile.instanceName) is taken on this network (another Mac bridging \(profile.displayName) here?) — ours was registered as \(got)"
         )
     }
 
-    /// This start's record was renamed (recordRenamed).
-    private var nameTaken = false
+    /// The name mDNS gave this start's record instead of the asked one (recordRenamed): ours, not the device's
+    /// own advert. ponytail: an advert remotepairingd resolves before dns-sd's line arrives is still taken as the
+    /// device's; it is seen again within the minute.
+    private var registeredAs: String?
+    private var nameTaken: Bool {
+        registeredAs != nil
+    }
 
     private func helperDied(_ what: String, gen: Int) {
         guard gen == generation else { return }

@@ -1025,6 +1025,13 @@ func aRenamedRecordKeepsTheBridgeButLearnsNoUDID(renamed: Bool) async {
     rig.watcher.subscribers[rig.id]?.onDevice(rig.bridge.profile.instanceName, "00008130-000D00000000D004")
     #expect(rig.bridge.status == .waiting && rig.record.stopped == stopped)
     #expect((rig.bridge.udid == nil) == renamed)
+    // Our renamed record, resolved with the device's UDID, isn't taken for the device's own advert
+    // (which the home check would then find answering: our own relay).
+    if renamed {
+        rig.bridge.memory.adopt("00008130-000D00000000D004")
+        rig.watcher.subscribers[rig.id]?.onDevice("\(rig.bridge.profile.instanceName) (2)", "00008130-000D00000000D004")
+        #expect(rig.bridge.memory.homeAdvert == nil)
+    }
 }
 
 /// The three ways retries stop today, and that any start() turns them back on.
