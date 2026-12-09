@@ -420,7 +420,7 @@ extension AppCoordinator {
                     } else {
                         why = "port \(tailnetPort) is serving \(state.described), which isn't RoamRun's — not " +
                             "taking it over. Give RoamRun another port: " +
-                            "defaults write \(AppID.bundle) otaPort -int 41444"
+                            Self.move(from: tailnetPort)
                     }
                     await MainActor.run {
                         self?.complainOnce(why)
@@ -536,18 +536,23 @@ extension AppCoordinator {
 
     nonisolated static func carries(_ beside: [String], on port: Int) -> String {
         "port \(port) also carries \(beside.joined(separator: ", ")), and RoamRun keeps a port to itself. " +
-            remedy(for: beside)
+            remedy(for: beside, on: port)
     }
 
     /// What to do about a port something else holds. A foreground `tailscale serve` alone there ends with its terminal,
     /// and the app's 30 s check then publishes the page; anything else stays, so RoamRun moves.
-    nonisolated static func remedy(for beside: [String]) -> String {
-        let move = "defaults write \(AppID.bundle) otaPort -int 41444"
+    nonisolated static func remedy(for beside: [String], on port: Int) -> String {
+        let move = move(from: port)
         guard !beside.isEmpty, beside.allSatisfy({
             $0 == TailscaleClient.Serving.foreground
         }) else { return "Give RoamRun another port: \(move)" }
         return "Stop that `tailscale serve` (Ctrl-C in its terminal) and RoamRun, while it's open, publishes the page " +
             "there within half a minute; or give RoamRun another port: \(move)"
+    }
+
+    /// The command that gives RoamRun's page another port than `port`.
+    nonisolated static func move(from port: Int) -> String {
+        "defaults write \(AppID.bundle) otaPort -int \(port == 41444 ? 41445 : 41444)"
     }
 
     /// Whatever `tailscale` said, the entry isn't there. Something that took the port

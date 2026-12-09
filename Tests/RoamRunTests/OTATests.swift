@@ -420,13 +420,17 @@ extension TimingSensitive {
         == "port 41443 isn't served after asking tailscale to, will retry: \(refused)")
 
     // A foreground session ends with its terminal, and the page goes up there after it: said so.
-    #expect(AppCoordinator.remedy(for: [TailscaleClient.Serving.foreground]).hasPrefix("Stop that `tailscale serve`"))
-    #expect(AppCoordinator.remedy(for: ["/docs"]).hasPrefix("Give RoamRun another port: defaults write"))
+    #expect(AppCoordinator.remedy(for: [TailscaleClient.Serving.foreground], on: 41443)
+        .hasPrefix("Stop that `tailscale serve`"))
+    #expect(AppCoordinator.remedy(for: ["/docs"], on: 41443).hasPrefix("Give RoamRun another port: defaults write"))
     // Nothing beside (a root that isn't RoamRun's alone, as `doctor` asks): the other port.
-    #expect(AppCoordinator.remedy(for: []).hasPrefix("Give RoamRun another port"))
+    #expect(AppCoordinator.remedy(for: [], on: 41443).hasPrefix("Give RoamRun another port"))
     // Stopping it frees nothing where something else holds the port too.
-    #expect(AppCoordinator.remedy(for: [TailscaleClient.Serving.foreground, "/docs"])
+    #expect(AppCoordinator.remedy(for: [TailscaleClient.Serving.foreground, "/docs"], on: 41443)
         .hasPrefix("Give RoamRun another port"))
+    // The other port it names is never the one already taken.
+    #expect(AppCoordinator.remedy(for: ["/docs"], on: 41443).hasSuffix("otaPort -int 41444"))
+    #expect(AppCoordinator.remedy(for: ["/docs"], on: 41444).hasSuffix("otaPort -int 41445"))
 }
 
 @Test func onlyTheMountUnderTheNameThisNodeAnswersToNowIsOurs() {
