@@ -983,7 +983,7 @@ final class ProxyBridge: ObservableObject {
         }
         switch link {
         case .cellular, .paused: memory.onCellular = true
-        case .wifi: memory.onCellular = false
+        case .wifi: memory.clearScanPause() // proved on Wi‑Fi: a scan may find it again
         case .waiting: break
         }
         // The device is here now: what resolutions spent while it slept is given back.
@@ -1116,9 +1116,14 @@ final class ProxyBridge: ObservableObject {
         switch await env.findRemotePairingPort(ip) {
         case .found(let found): port = found
         case .notFound:
-            log("no port on \(ip) answered as RemotePairing")
+            // Up on Tailscale with no RemotePairing port at all: how a device on cellular looks.
+            // Another scan every 10 minutes would only spend its data: not again here until it is
+            // back on Wi‑Fi or Start.
+            log(
+                "no port on \(ip) answered as RemotePairing — not scanning there again until it is back on Wi‑Fi or Start"
+            )
             if gen == generation {
-                memory.pauseScans(of: endpoint, until: env.now() + 600)
+                memory.pauseScans(of: endpoint, until: .distantFuture)
             }
             return (p, false)
         case .timedOut:
