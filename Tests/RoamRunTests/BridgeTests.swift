@@ -1001,6 +1001,20 @@ func claimOutcomes(_ c: ClaimCase) async {
     #expect(rig.bridge.autoRetry == (c != .readyCLIFromACLI), "\(c)") // a refused CLI gives up
 }
 
+/// mDNS renamed the record (the device's name is taken here): the bridge stops and says so,
+/// rather than stay up while remotepairingd may reach the other record; retries go on (#24).
+@MainActor @Test func aRenamedRecordStopsTheBridge() async {
+    let rig = Rig()
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.status == .waiting)
+    rig.record.onRenamed?("\(rig.bridge.profile.instanceName) (2)")
+    #expect(await eventuallyOnMain {
+        rig.bridge.status == .error
+    })
+    #expect(rig.record.stopped > 0 && rig.bridge.autoRetry)
+}
+
 /// The three ways retries stop today, and that any start() turns them back on.
 @MainActor @Test func whatStopsTheRetriesAndWhatResumesThem() async {
     let rig = Rig()

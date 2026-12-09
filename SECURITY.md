@@ -396,8 +396,10 @@ bounded.
   the device with Tailscale Grants / ACLs.
 - **Others can interrupt a bridge, not take it over.** Someone on the same
   network can replay the advertised record to make a bridge believe the device
-  is home and stand aside; a local process can flood the relay (connections are
-  capped) or ask the app to stop a bridge. None of this gives access to the device.
+  is home and stand aside, or publish a record under the device's Bonjour name
+  first, which stops the bridge (it says so, and retries); a local process can
+  flood the relay (connections are capped) or ask the app to stop a bridge. None
+  of this gives access to the device.
 - **A device saved before its UDID was known can learn the wrong one.** RoamRun
   takes a profile's UDID from what `remotepairingd` reports for the advert the
   device was added from. Someone on the same network as the Mac can publish a

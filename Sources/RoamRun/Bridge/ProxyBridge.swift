@@ -382,6 +382,11 @@ final class ProxyBridge: ObservableObject {
                 self?.helperDied(what, gen: gen)
             }
         }
+        dnsProxy.onRenamed = { [weak self] got in
+            Task { @MainActor in
+                self?.recordRenamed(got, gen: gen)
+            }
+        }
         guard subscribed else {
             teardown()
             setState(.error("Couldn't watch remotepairingd's log (see Activity log). RoamRun keeps retrying."))
@@ -1447,6 +1452,20 @@ final class ProxyBridge: ObservableObject {
     /// Without `log stream` no tunnel port is ever found; without `dns-sd` the
     /// record is gone. Either way the bridge only looks alive: fail it, and the
     /// error retry starts it afresh.
+    /// Something on the network already answers for the device's instance name, so mDNS renamed
+    /// ours: remotepairingd may reach that one, and what it says of the name isn't about ours. Stop.
+    private func recordRenamed(_ got: String, gen: Int) {
+        guard gen == generation else { return }
+        log("Bonjour name \(profile.instanceName) is taken on this network — mDNS registered ours as \(got)")
+        generation += 1
+        teardown()
+        setState(
+            .error(
+                "Another record on this network already has \(profile.displayName)'s Bonjour name, so Xcode may reach that one instead (another Mac bridging it here?). RoamRun keeps retrying."
+            )
+        )
+    }
+
     private func helperDied(_ what: String, gen: Int) {
         guard gen == generation else { return }
         log(what)

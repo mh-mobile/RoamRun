@@ -170,6 +170,8 @@ enum Blocking {
 protocol BonjourRecord: AnyObject {
     /// It ended on its own (not by stop()/renew()); -1: a renew couldn't replace it.
     var onExit: ((Int32) -> Void)? { get set }
+    /// mDNS registered it under another instance name (the asked one was taken): the name it got.
+    var onRenamed: ((String) -> Void)? { get set }
     func register(instanceName: String, serviceType: String, domain: String,
                   port: UInt16, host: String, ip: String, txt: [String: String]) throws
     /// On the one interface that has `ip`, or not at all (throws): for a record that isn't a bridge's.
