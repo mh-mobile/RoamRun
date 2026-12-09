@@ -345,7 +345,7 @@ final class AppCoordinator: ObservableObject {
         let written = store.written
         guard written != listWritten else { return }
         let disk = store.load()
-        // Read again next time: making it readable leaves its date.
+        // Read again next time: making it readable, or its folder writable for the copy, leaves its date.
         guard !store.unreadable else { return }
         listWritten = written
         // Read in part, it isn't what the next save starts from: a device left out would be written back as this
