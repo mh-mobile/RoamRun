@@ -229,6 +229,7 @@ final class ProxyBridge: ObservableObject {
         stuckRenewals = 0
         unrecognizedSince = nil
         otherDeviceSince = nil
+        nameTaken = false
         lastTunnelPort = nil
         activatedAt = .distantFuture
         if policy.clearsScanPause {
@@ -820,6 +821,10 @@ final class ProxyBridge: ObservableObject {
             return
         }
         unrecognizedSince = nil // recognized after all
+        if nameTaken, self.udid == nil {
+            log("not learning UDID \(udid) from our record's name: another record has it here")
+            return
+        }
         // Learned once; a different one later is suspicious (spoofed log line) — don't save it.
         if let known = self.udid, known.caseInsensitiveCompare(udid) != .orderedSame {
             log("ignoring UDID \(udid) reported for our record (saved: \(known))")
@@ -1452,19 +1457,19 @@ final class ProxyBridge: ObservableObject {
     /// Without `log stream` no tunnel port is ever found; without `dns-sd` the
     /// record is gone. Either way the bridge only looks alive: fail it, and the
     /// error retry starts it afresh.
-    /// Something on the network already answers for the device's instance name, so mDNS renamed
-    /// ours: remotepairingd may reach that one, and what it says of the name isn't about ours. Stop.
+    /// Another record on the network has the device's instance name, so mDNS renamed ours. Kept up:
+    /// another Mac bridging the device here does that, and its own record still works for it.
+    /// But what remotepairingd reports for the name may be the other record's: no UDID is learned from it.
     private func recordRenamed(_ got: String, gen: Int) {
-        guard gen == generation else { return }
-        log("Bonjour name \(profile.instanceName) is taken on this network — mDNS registered ours as \(got)")
-        generation += 1
-        teardown()
-        setState(
-            .error(
-                "Another record on this network already has \(profile.displayName)'s Bonjour name, so Xcode may reach that one instead (another Mac bridging it here?). RoamRun keeps retrying."
-            )
+        guard gen == generation, !nameTaken else { return }
+        nameTaken = true
+        log(
+            "Bonjour name \(profile.instanceName) is taken on this network (another Mac bridging \(profile.displayName) here?) — ours was registered as \(got)"
         )
     }
+
+    /// This start's record was renamed (recordRenamed).
+    private var nameTaken = false
 
     private func helperDied(_ what: String, gen: Int) {
         guard gen == generation else { return }

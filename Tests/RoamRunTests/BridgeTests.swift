@@ -1001,18 +1001,30 @@ func claimOutcomes(_ c: ClaimCase) async {
     #expect(rig.bridge.autoRetry == (c != .readyCLIFromACLI), "\(c)") // a refused CLI gives up
 }
 
-/// mDNS renamed the record (the device's name is taken here): the bridge stops and says so,
-/// rather than stay up while remotepairingd may reach the other record; retries go on (#24).
-@MainActor @Test func aRenamedRecordStopsTheBridge() async {
+/// mDNS renamed the record (another record has the device's name here, e.g. another Mac bridging
+/// it): the bridge stays up, but learns no UDID from what is reported for that name (#24).
+@MainActor @Test(arguments: [true, false])
+func aRenamedRecordKeepsTheBridgeButLearnsNoUDID(renamed: Bool) async {
     let rig = Rig()
     defer { rig.done() }
+    var lines: [String] = []
+    rig.bridge.onLog = {
+        lines.append($0)
+    }
     await rig.bridge.start(.manual)
-    #expect(rig.bridge.status == .waiting)
-    rig.record.onRenamed?("\(rig.bridge.profile.instanceName) (2)")
-    #expect(await eventuallyOnMain {
-        rig.bridge.status == .error
-    })
-    #expect(rig.record.stopped > 0 && rig.bridge.autoRetry)
+    #expect(rig.bridge.status == .waiting && rig.bridge.udid == nil)
+    let stopped = rig.record.stopped // start() clears any earlier record
+    if renamed {
+        rig.record.onRenamed?("\(rig.bridge.profile.instanceName) (2)")
+        #expect(await eventuallyOnMain {
+            lines.contains {
+                $0.contains("is taken on this network")
+            }
+        })
+    }
+    rig.watcher.subscribers[rig.id]?.onDevice(rig.bridge.profile.instanceName, "00008130-000D00000000D004")
+    #expect(rig.bridge.status == .waiting && rig.record.stopped == stopped)
+    #expect((rig.bridge.udid == nil) == renamed)
 }
 
 /// The three ways retries stop today, and that any start() turns them back on.
