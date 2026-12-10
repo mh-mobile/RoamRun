@@ -95,6 +95,11 @@ fn device_named<'a>(peer: &'a str, with: &'a str) -> &'a str {
     if peer == ITSELF { with } else { peer }
 }
 
+/// A listener's line for a connection the device may have made: not one turned away for another address.
+fn from_the_device(line: &str) -> bool {
+    line.starts_with("a connection from ") && !line.contains(", turned away")
+}
+
 /// What the device answered, where it did just as this was given up: a pairing it made isn't dropped.
 fn late(told: &mpsc::Receiver<Told>) -> Option<String> {
     let mut made = None;
@@ -303,7 +308,7 @@ pub fn here(to: &str, name: Option<String>, sealed: bool) -> Result<String, Stri
                 match told.try_recv() {
                     Ok(Told::Code(digits)) => say(&format!("Code: {digits}")),
                     Ok(Told::Line(line)) => {
-                        came = came || line.starts_with("a connection ");
+                        came = came || from_the_device(&line);
                         say(&format!("Pairing: {line}"));
                         continue;
                     }
@@ -380,6 +385,8 @@ mod tests {
             drop(std::net::TcpStream::connect(at).unwrap());
             let mut line = next();
             assert!(line.starts_with("a connection from 127.0.0.1:"), "{line}");
+            assert_eq!(from_the_device(&line), only == "127.0.0.1", "{line}");
+            assert!(!from_the_device("a connection couldn't be taken (Too many open files); more that can't aren't logged"));
             if only == "127.0.0.1" { line = next(); }
             assert!(line.ends_with(word), "{line}");
             pairing.cancel();
