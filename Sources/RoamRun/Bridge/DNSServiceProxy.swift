@@ -33,6 +33,12 @@ final class DNSServiceProxy: @unchecked Sendable {
     /// -1: a renew couldn't replace it (the old one didn't stop, or the new one didn't launch).
     var onExit: ((Int32) -> Void)?
 
+    /// mDNS registered the record, under this instance name: another than asked when that one
+    /// was taken on the network.
+    var onRegistered: ((String) -> Void)?
+    /// The type and domain the running registration asked for.
+    private var asked = (type: "", domain: "")
+
     /// - Parameters:
     ///   - instanceName: captured service instance name (republished verbatim)
     ///   - port: local relay port advertised in the fake SRV record
@@ -46,6 +52,7 @@ final class DNSServiceProxy: @unchecked Sendable {
         let args = Self.arguments(instanceName: instanceName, serviceType: serviceType, domain: domain, port: port,
                                   host: host, ip: ip, txt: txt, interfaces: InterfaceMonitor.ipv4Addresses())
         lastArgs = args
+        asked = (serviceType, domain)
         guard spawn(args) else { throw CocoaError(
             .executableLoad,
             userInfo: [NSLocalizedDescriptionKey: "dns-sd -P failed to launch"]
@@ -72,6 +79,7 @@ final class DNSServiceProxy: @unchecked Sendable {
             )
         }
         lastArgs = args
+        asked = (serviceType, domain)
         guard spawn(args) else { throw CocoaError(
             .executableLoad,
             userInfo: [NSLocalizedDescriptionKey: "dns-sd -P failed to launch"]
@@ -127,12 +135,33 @@ final class DNSServiceProxy: @unchecked Sendable {
         }
     }
 
+    /// The instance name in dns-sd's "Got a reply for service <name>.<type>.<domain>.: Name now
+    /// registered and active" line, as registered (unescaped: a dot in it is printed as is).
+    static func registeredInstance(in line: String, type: String, domain: String) -> String? {
+        guard let start = line.range(of: "Got a reply for service "),
+              let end = line.range(of: ": Name now registered and active", options: .backwards),
+              start.upperBound <= end.lowerBound else { return nil }
+        let full = line[start.upperBound ..< end.lowerBound]
+        let suffix = ".\(type.trimmingCharacters(in: ["."])).\(domain.trimmingCharacters(in: ["."]))."
+        guard full.lowercased().hasSuffix(suffix.lowercased()) else { return nil }
+        return String(full.dropLast(suffix.count))
+    }
+
     @discardableResult
     private func spawn(_ args: [String]) -> Bool {
         let task = Proc.tied("/usr/bin/dns-sd", args)
-        task.standardOutput = FileHandle.nullDevice
+        let out = Pipe()
+        task.standardOutput = out
         task.standardError = FileHandle.nullDevice
         let me = Weak(self)
+        let asked = asked
+        _ = LineReader(out) { line in
+            guard let got = Self.registeredInstance(in: line, type: asked.type, domain: asked.domain) else { return }
+            DispatchQueue.main.async {
+                guard let self = me.value, self.process === task else { return }
+                self.onRegistered?(got)
+            }
+        }
         task.terminationHandler = { t in
             DispatchQueue.main.async {
                 guard let self = me.value, self.process === t else { return }

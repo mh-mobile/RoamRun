@@ -1034,6 +1034,59 @@ func claimOutcomes(_ c: ClaimCase) async {
     #expect(rig.bridge.autoRetry == (c != .readyCLIFromACLI), "\(c)") // a refused CLI gives up
 }
 
+/// mDNS renamed the record (another record has the device's name here, e.g. another Mac bridging
+/// it): the bridge stays up, but learns no UDID from what is reported for that name (#24), until a
+/// renew gets the name back.
+@MainActor @Test(arguments: [true, false])
+func aRenamedRecordKeepsTheBridgeButLearnsNoUDID(renamed: Bool) async {
+    let rig = Rig()
+    defer { rig.done() }
+    var lines: [String] = []
+    rig.bridge.onLog = {
+        lines.append($0)
+    }
+    rig.record.quiet = true
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.status == .waiting && rig.bridge.udid == nil)
+    let name = rig.bridge.profile.instanceName, udid = "00008130-000D00000000D004"
+    let stopped = rig.record.stopped // start() clears any earlier record
+    // Before dns-sd says which name it got, what is reported for ours may be the other record's.
+    rig.watcher.subscribers[rig.id]?.onDevice(name, udid)
+    #expect(rig.bridge.udid == nil)
+    rig.record.onRegistered?(renamed ? "\(name) (2)" : name)
+    if renamed {
+        #expect(await eventuallyOnMain {
+            lines.contains {
+                $0.contains("is taken on this network")
+            }
+        })
+        #expect(rig.entry()?.detail.contains("Bonjour name taken on this network") == true)
+        // Nor does what is reported for it stop the bridge.
+        for _ in 0 ..< 2 {
+            rig.watcher.subscribers[rig.id]?.onUnrecognized(name)
+            rig.world.now += 21
+        }
+        #expect(rig.bridge.state.isActive)
+    } else {
+        #expect(await eventuallyOnMain {
+            rig.watcher.subscribers[rig.id]?.onDevice(name, udid)
+            return rig.bridge.udid == udid
+        })
+    }
+    rig.watcher.subscribers[rig.id]?.onDevice(name, udid)
+    #expect(rig.bridge.status == .waiting && rig.record.stopped == stopped)
+    #expect((rig.bridge.udid == nil) == renamed)
+    guard renamed else { return }
+    rig.record.onRegistered?(name)
+    #expect(await eventuallyOnMain {
+        lines.contains {
+            $0.contains("is ours again")
+        }
+    })
+    rig.watcher.subscribers[rig.id]?.onDevice(name, udid)
+    #expect(rig.bridge.udid == udid)
+}
+
 /// The three ways retries stop today, and that any start() turns them back on.
 @MainActor @Test func whatStopsTheRetriesAndWhatResumesThem() async {
     let rig = Rig()

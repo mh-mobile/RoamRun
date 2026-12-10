@@ -179,12 +179,22 @@ final class Counter: @unchecked Sendable {
 /// Stands in for `dns-sd -P`.
 @MainActor final class FakeRecord: BonjourRecord {
     var onExit: ((Int32) -> Void)?
+    var onRegistered: ((String) -> Void)?
     var registered = 0, stopped = 0, renewed = 0
     func register(instanceName: String, serviceType: String, domain: String,
                   port: UInt16, host: String, ip: String, txt: [String: String]) throws
     {
         registered += 1
+        name = instanceName
+        if !quiet {
+            onRegistered?(instanceName) // as dns-sd says, once it has
+        }
     }
+
+    /// dns-sd hasn't said yet.
+    var quiet = false
+
+    private var name = ""
 
     /// What a stand-in was announced as; `refuses`: no interface has the address.
     var standIn: (instance: String, type: String, port: UInt16, host: String, ip: String, txt: [String: String])?
@@ -204,6 +214,7 @@ final class Counter: @unchecked Sendable {
 
     func renew() {
         renewed += 1
+        onRegistered?(name)
     }
 
     func previousExited() async -> Bool {
