@@ -400,6 +400,17 @@ func linkFollowsTheTable(_ row: Int) {
     #expect(rig.world.scans == 1 && !rig.bridge.memory.onCellular)
 }
 
+/// Fruitless scans in a row on one endpoint wait longer each time; another endpoint (a new
+/// Tailscale address) starts again at 10 minutes.
+@MainActor @Test func theScanWaitGrowsOnOneEndpointOnly() {
+    let m = DeviceMemory()
+    let now = Date(timeIntervalSince1970: 0)
+    #expect(m.scanFoundNothing(on: "a:1", now: now) == 600)
+    #expect(m.scanFoundNothing(on: "a:1", now: now) == 2400)
+    #expect(m.scanFoundNothing(on: "b:1", now: now) == 600)
+    #expect(DeviceMemory.scanWait(afterMisses: 9) == 86400)
+}
+
 /// "Last seen on cellular" ends where Wi‑Fi is proved: standing aside on this Mac's Wi‑Fi,
 /// and with another device's memory (2b review).
 @MainActor @Test func standingAsideOrAnotherDeviceForgetsCellular() async {

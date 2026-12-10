@@ -1122,7 +1122,7 @@ final class ProxyBridge: ObservableObject {
             guard gen == generation else { return (p, false) }
             let wait = memory.scanFoundNothing(on: endpoint, now: env.now())
             log(
-                "no port on \(ip) answered as RemotePairing — not scanning there again for \(Int(wait / 60)) minutes, unless it is back on Wi‑Fi or Start"
+                "no port on \(ip) answered as RemotePairing — not scanning there again for \(Int(wait / 60)) minutes (Start or Find RemotePairing Port scans now)"
             )
             return (p, false)
         case .timedOut:

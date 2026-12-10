@@ -277,9 +277,13 @@ final class DeviceMemory {
         min(600 * pow(4, Double(min(max(misses, 0), 4))), 86400)
     }
 
-    /// A scan of `endpoint` found nothing: none there again for `scanWait`. Returns that wait.
+    /// A scan of `endpoint` found nothing: none there again for `scanWait`, counted afresh on another
+    /// endpoint. Returns that wait.
     @discardableResult
     func scanFoundNothing(on endpoint: String, now: Date) -> TimeInterval {
+        if scanPause?.endpoint != endpoint {
+            scanMisses = 0
+        }
         let wait = Self.scanWait(afterMisses: scanMisses)
         scanMisses += 1
         pauseScans(of: endpoint, until: now + wait)
