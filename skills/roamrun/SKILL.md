@@ -34,12 +34,14 @@ not match the installed CLI until then (`roamrun --help` is authoritative).
   + iOS 27, Device Hub › + › Pair Nearby Device on the same Wi-Fi), turn on
   Developer Mode, then add it in the RoamRun app while
   it is on the Mac's Wi-Fi.
-- Keep the iPhone on some Wi-Fi with internet access. Joining another
+- For a direct wireless bridge, keep the iPhone on some Wi-Fi with internet access. Joining another
   device's hotspot is fine — a second iPhone's Personal Hotspot, a pocket
   router, café Wi-Fi. Cellular alone is not, and neither is the iPhone sharing
   its *own* Personal Hotspot (then it isn't on Wi-Fi itself).
-- If the user really has no Wi-Fi to join, there is no bridge and none of the
-  commands below work. `roamrun ota [<name>] <App.ipa> [--replace]` is the one
+- If the user has neither Wi-Fi nor the USB setup below, there is no bridge and none of the
+  commands below work. The USB setup carries the bridge only (what Xcode, `devicectl` and lldb
+  use): device control (`look`, `tap`, `type`, …) connects to the device's own VPN address, so
+  it still needs the device on its VPN as above. `roamrun ota [<name>] <App.ipa> [--replace]` is the one
   that still does: it publishes the build so the user can install it from the
   device itself. It needs neither Wi-Fi nor pairing with this Mac, so it is also
   the way onto a device that has neither — but when the bridge is available the
@@ -176,6 +178,29 @@ introduced; you can run the commands, they do the rest.
   user (docs/far-mac.md says how they are copied over) rather than wait.
 
 ## 3. Get the device ready
+
+For an iPhone plugged into a second Mac, use **USB Sharing** in RoamRun on that
+Mac: choose the iPhone, allow the Xcode Mac, and start sharing. On the Xcode
+Mac, select the saved device and choose **Connection → Change… → USB on
+another Mac**. Both Macs use Tailscale and the same RoamRun app.
+The Terminal equivalent on the USB Mac is
+`roamrun share <udid> --allow <xcode-mac-tailscale-ip>`; leave it running.
+The Xcode Mac needs an existing pairing and a saved profile. A profile without a UDID takes the
+shared device's, kept once the Xcode Mac's pairing names the same device. If the USB Mac shares
+another device than that profile's, `up --via` says so and exits 1 without saving a UDID (with
+`-d`, possibly after its 60-second wait has ended, also with 1); in the app the bridge stops with
+the same error. Share the right device there, then start the bridge again.
+Stop an existing bridge before changing routes (`up --via` beside a bridge on
+another route exits 1 and says so), then use
+`roamrun up iPhone --via <usb-mac-tailscale-ip> -d` instead of the plain `up`
+below. The bridge doesn't use the iPhone's VPN; device control still does.
+Keep the phone connected and unlocked.
+The UI remembers the connection, and plain `up` uses it. `--via` overrides it
+only for this CLI bridge; the phone's wireless address stays saved. Status
+reports network `usb` (and the USB Mac as `usbVia` in `--json`), and doctor
+checks the active USB route. Stop Terminal
+sharing with Ctrl-C, or app sharing with **Stop Sharing**. **Manage in RoamRun**
+moves a Terminal bridge into the app and saves its current connection.
 
 ```sh
 roamrun devices                       # saved devices + UDID + id (use the id for a name starting with "-")
@@ -522,4 +547,4 @@ already-running app, and never exits on its own — run it in the background:
   — one line per change, e.g. `iPhone: ready/wifi -> ready/cellular (control gone 62s, …)`.
 
 Exit codes: `0` ok/ready, `1` not ready or a check failed, `2` usage error.
-In `status --json`, `ready` says whether Xcode can use the device now: it also asks CoreDevice, once the device's UDID is known (before the first connection there is none, and the bridge's word stands). `devices --json` doesn't ask CoreDevice: its `ready` only says the bridge is Ready or the device is on this Wi‑Fi, so check `status <name> --json` before building. In both, `state` (off, starting, waiting, preparing, ready, error, local) says how RoamRun is handling it; `status` is display text. `network` is `wifi` or `cellular` while ready over the bridge. `cellular` means a session set up while Ready for Xcode on another Wi‑Fi is still running on cellular (a device that goes from "On this Wi‑Fi" straight to cellular loses its session). Every build you install then uses the user's cellular data, and a new session needs Wi‑Fi again. While waiting, `cellular` means RoamRun closed the session because the device is on cellular and the user left **Keep debugging on cellular** off. Ask the user to join Wi‑Fi; turning the setting on only helps the next time the device leaves Wi‑Fi. Don't retry.
+In `status --json`, `ready` says whether Xcode can use the device now: it also asks CoreDevice, once the device's UDID is known (before the first connection there is none, and the bridge's word stands). `devices --json` doesn't ask CoreDevice: its `ready` only says the bridge is Ready or the device is on this Wi‑Fi, so check `status <name> --json` before building. In both, `state` (off, starting, waiting, preparing, ready, error, local) says how RoamRun is handling it; `status` is display text. `network` is `wifi`, `cellular` or `usb` while ready over the bridge. `usb` means the bridge goes through another Mac's USB share: `usbVia` is that Mac's Tailscale address (a running bridge's, else the connection saved for the next `up`; `null` for a direct bridge), and `vpnAddress` stays the device's own VPN address. `cellular` means a session set up while Ready for Xcode on another Wi‑Fi is still running on cellular (a device that goes from "On this Wi‑Fi" straight to cellular loses its session). Every build you install then uses the user's cellular data, and a new session needs Wi‑Fi again. While waiting, `cellular` means RoamRun closed the session because the device is on cellular and the user left **Keep debugging on cellular** off. Ask the user to join Wi‑Fi; turning the setting on only helps the next time the device leaves Wi‑Fi. Don't retry.

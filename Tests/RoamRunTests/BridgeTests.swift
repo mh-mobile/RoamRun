@@ -609,6 +609,9 @@ func aNewAddressAndPortAreFoundTogether(scanFinds: Bool) async {
     e.checkTCP = { _, _ in
         reachable
     }
+    e.checkWiredTCP = { _, _, _ in
+        reachable
+    }
     e.findRemotePairingPort = { _ in
         .notFound
     }
@@ -690,6 +693,292 @@ func aNewAddressAndPortAreFoundTogether(scanFinds: Bool) async {
     await bridge.start(.manual)
     #expect(bridge.status == .error)
     #expect(record.registered == 0)
+}
+
+@MainActor @Test(arguments: [true, false], [true, false])
+func aWiredBridgeUsesOnlyItsSelectedUSBRoute(reachable: Bool, saved: Bool) async {
+    let phoneA = "00008101-000A00000000A001"
+    let dir = scratchDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let record = FakeRecord(), watcher = FakeWatcher()
+    var env = inertEnv(record: record, watcher: watcher)
+    env.checkTCP = { _, _ in
+        Issue.record("Probed the phone's VPN in USB mode")
+        return true
+    }
+    env.answers = { _ in
+        Issue.record("Checked Wi-Fi discovery in USB mode")
+        return true
+    }
+    env.isOnLAN = { _ in
+        Issue.record("Used Wi-Fi home detection in USB mode")
+        return true
+    }
+    env.listDevices = {
+        Issue.record("Tried to relocate onto the phone's VPN")
+        return []
+    }
+    var p = inertProfile("Wired")
+    let pairingPort = p.remotePairingPort
+    env.checkWiredTCP = { peer, udid, port in
+        #expect(peer.host == "127.0.0.1" && udid == phoneA && port == pairingPort)
+        return reachable
+    }
+    p.udid = phoneA
+    let peer = WiredPeer(host: "127.0.0.1")
+    p.wiredPeer = saved ? peer : nil
+    let bridge = ProxyBridge(profile: p, statusDir: dir, statusLive: { _ in
+        true
+    }, env: env, wiredPeer: saved ? nil : peer)
+    defer { bridge.stop() }
+    await bridge.start(.manual)
+    #expect(bridge.state.isActive == reachable)
+    #expect(record.registered == (reachable ? 1 : 0))
+    #expect(StatusFile.read(in: dir, live: { _ in
+        true
+    })[p.id]?.wiredPeer == peer)
+    if !reachable {
+        guard case .error(let message) = bridge.state else { Issue.record("Expected a USB error")
+            return
+        }
+        #expect(message.contains("USB via") && message.contains("roamrun share"))
+    }
+}
+
+/// A USB Mac's share, faked: the device it serves, which the test changes, and what it was
+/// asked. Read from the env's closures, but never while the test writes it.
+private final class FakeShare: @unchecked Sendable {
+    var now = t0
+    var device: String?
+    var asked = 0
+    var checked: [String] = []
+    /// Written off the main actor while the test looks: under a lock.
+    private let lock = NSLock()
+    private var warmUps: [String] = []
+    var warmedUp: [String] {
+        lock.withLock {
+            warmUps
+        }
+    }
+
+    func warmUp(_ udid: String) {
+        lock.withLock {
+            warmUps.append(udid)
+        }
+    }
+}
+
+/// A bridge over USB on a faked share. `udid`: saved with the profile; `known`: learned earlier.
+@MainActor private final class WiredRig {
+    let share = FakeShare(), record = FakeRecord(), watcher = FakeWatcher()
+    let dir = scratchDir()
+    let bridge: ProxyBridge
+    var saved: [String] = []
+
+    init(sharing device: String?, udid: String? = nil, known: String? = nil) {
+        share.device = device
+        var env = inertEnv(record: record, watcher: watcher)
+        let share = share
+        env.now = {
+            share.now
+        }
+        env.askWiredUDID = { _ in
+            share.asked += 1
+            return share.device
+        }
+        // As the share: it takes a request for the device it serves, and no other.
+        env.checkWiredTCP = { _, udid, _ in
+            share.checked.append(udid)
+            return udid == share.device
+        }
+        env.warmUp = { udid in
+            share.warmUp(udid)
+            return Proc.Result(status: 0, out: "", err: "")
+        }
+        var p = inertProfile("No UDID")
+        p.udid = udid
+        bridge = ProxyBridge(profile: p, statusDir: dir, statusLive: { _ in
+            true
+        }, env: env, memory: DeviceMemory(udid: known), wiredPeer: WiredPeer(host: "127.0.0.1"))
+        bridge.onUDID = { [unowned self] in
+            self.saved.append($0)
+        }
+    }
+
+    /// remotepairingd resolves the bridge's record to `udid`, as this start's watcher hears it.
+    func sight(_ udid: String) {
+        watcher.subscribers[bridge.profile.id]?.onDevice(bridge.profile.instanceName, udid)
+    }
+
+    func done() {
+        bridge.stop()
+        try? FileManager.default.removeItem(at: dir)
+    }
+}
+
+private let wiredPad = "00008132-000A00000000A001", wiredPhone = "00008150-000B00000000B002"
+
+/// A device saved without a UDID: the share says which device it serves, the check and the
+/// relays ask for that one, and it is saved only once remotepairingd names the same device from
+/// this Mac's pairing. From then on it is the device's own: the share isn't asked again.
+@MainActor @Test func aWiredBridgeWithoutAUDIDLearnsItFromTheShare() async {
+    let rig = WiredRig(sharing: wiredPad)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.state.isActive)
+    #expect(rig.share.asked == 1 && rig.share.checked == [wiredPad])
+    #expect(rig.bridge.relayUDIDsForTests == [wiredPad])
+    #expect(rig.saved.isEmpty && rig.bridge.udid == nil) // the share's word alone isn't saved
+    // Nor does it get a tunnel: with a control channel open, the bridge still isn't ready.
+    let tunnel = freeBase(in: 39700 ... 39990)
+    rig.bridge.setLinkForTests(.wifi)
+    rig.bridge.onTunnelPortDiscovered(tunnel, localIP: "127.0.0.1")
+    #expect(rig.bridge.coveredPortsForTests.count == 1 && rig.bridge.status == .preparing)
+    rig.sight(wiredPad.lowercased()) // as remotectl and the log may spell it
+    #expect(rig.saved == [wiredPad.lowercased()] && rig.bridge.udid == wiredPad.lowercased())
+    #expect(rig.bridge.state.isActive)
+    rig.bridge.onTunnelPortDiscovered(tunnel, localIP: "127.0.0.1")
+    #expect(await eventuallyOnMain {
+        rig.bridge.tunnelRelayPorts.count == 17 && rig.bridge.bindsInFlight == 0
+    })
+    #expect(rig.bridge.relayUDIDsForTests == Array(repeating: wiredPad, count: 18))
+    #expect(rig.bridge.status == .ready)
+    #expect(await eventuallyOnMain {
+        rig.share.warmedUp.first == wiredPad.lowercased()
+    })
+    // Confirmed: whatever the share says later, this bridge asks for the device it learned.
+    rig.share.device = wiredPhone
+    rig.bridge.stop()
+    await rig.bridge.start(.manual)
+    #expect(rig.share.asked == 1 && rig.share.checked == [wiredPad, wiredPad])
+    #expect(rig.bridge.status == .error && rig.bridge.autoRetry) // unavailable, as the share refuses it
+    rig.share.device = wiredPad
+    await rig.bridge.start(.manual)
+    #expect(rig.share.asked == 1 && rig.bridge.relayUDIDsForTests == [wiredPad])
+    #expect(rig.saved == [wiredPad.lowercased()])
+}
+
+/// The share serves another device than this Mac's pairing names for the record. Once can be a
+/// forged line or a hiccup: the second sighting, 20 s or more later, stops the bridge with the
+/// reason. Neither UDID is saved, and no tunnel is asked for.
+@MainActor @Test func aShareOfAnotherDeviceStopsTheBridgeOnItsSecondSighting() async {
+    let rig = WiredRig(sharing: wiredPhone)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.state.isActive && rig.bridge.relayUDIDsForTests == [wiredPhone])
+    rig.sight(wiredPad)
+    #expect(rig.bridge.state.isActive && rig.bridge.autoRetry)
+    rig.bridge.onTunnelPortDiscovered(freeBase(in: 39700 ... 39990), localIP: "127.0.0.1")
+    #expect(rig.bridge.coveredPortsForTests.count == 1) // no tunnel to a device that may be another
+    rig.share.now += 10
+    rig.sight(wiredPad)
+    #expect(rig.bridge.state.isActive) // the same announcement again
+    rig.share.now += 301
+    rig.sight(wiredPad)
+    #expect(rig.bridge.state.isActive) // too long after: a first sighting again
+    #expect(rig.saved.isEmpty && rig.bridge.udid == nil)
+    rig.share.now += 20
+    rig.sight(wiredPad)
+    guard case .error(let said) = rig.bridge.state else { Issue.record("Expected another device's error")
+        return
+    }
+    #expect(said.contains("USB via 127.0.0.1 shares another device than No UDID"))
+    #expect(rig.bridge.memory.block == .pairingLost && !rig.bridge.autoRetry)
+    #expect(rig.saved.isEmpty && rig.bridge.udid == nil)
+    try? await Task.sleep(for: .milliseconds(200)) // a warm-up would have begun by now
+    #expect(rig.share.warmedUp.isEmpty)
+}
+
+/// One line naming another device, then the device the share serves: nothing came of the
+/// first, and the UDID is saved once.
+@MainActor @Test func oneSightingOfAnotherDeviceThanTheSharedOneIsNotBelieved() async {
+    let rig = WiredRig(sharing: wiredPad)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    rig.sight(wiredPhone)
+    #expect(rig.bridge.state.isActive && rig.saved.isEmpty && rig.bridge.udid == nil)
+    rig.share.now += 25
+    rig.sight(wiredPad)
+    #expect(rig.bridge.state.isActive && rig.saved == [wiredPad])
+    rig.share.now += 25
+    rig.sight(wiredPhone) // now the saved device's rule: a first sighting of another one
+    #expect(rig.bridge.state.isActive && rig.saved == [wiredPad] && rig.bridge.udid == wiredPad)
+}
+
+/// After a share of another device stopped the bridge, the share's word is gone: when the right
+/// device is shared, Start on the same bridge asks again, bridges it and saves its UDID.
+@MainActor @Test func afterAShareOfAnotherDeviceTheNextStartAsksTheShareAgain() async {
+    let rig = WiredRig(sharing: wiredPhone)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    rig.sight(wiredPad)
+    rig.share.now += 30
+    rig.sight(wiredPad)
+    #expect(rig.bridge.status == .error && rig.bridge.memory.block == .pairingLost)
+    #expect(rig.bridge.relayUDIDsForTests.isEmpty)
+    rig.share.device = wiredPad
+    // The UDID that was refuted is asked for by no later look either.
+    var looked = false
+    rig.bridge.lookForItsPort { _ in
+        looked = true
+    }
+    #expect(await eventuallyOnMain {
+        looked
+    })
+    #expect(rig.share.asked == 2 && rig.share.checked == [wiredPhone, wiredPad])
+    await rig.bridge.start(.retry) // not for a retry to lift
+    #expect(rig.bridge.status == .error && rig.share.asked == 2)
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.state.isActive && rig.bridge.memory.block == .none)
+    #expect(rig.share.asked == 3 && rig.share.checked.last == wiredPad)
+    #expect(rig.bridge.relayUDIDsForTests == [wiredPad])
+    #expect(rig.saved.isEmpty)
+    rig.sight(wiredPad)
+    #expect(rig.saved == [wiredPad] && rig.bridge.state.isActive)
+}
+
+/// Not yet matched to this Mac's pairing, the share's word holds for one start: the share may
+/// serve another device by the next, or none.
+@MainActor @Test func anUnconfirmedShareIsAskedAgainAtEachStart() async {
+    let rig = WiredRig(sharing: wiredPhone)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.relayUDIDsForTests == [wiredPhone])
+    rig.share.device = wiredPad // before remotepairingd said anything
+    rig.bridge.stop()
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.state.isActive)
+    #expect(rig.share.asked == 2 && rig.share.checked == [wiredPhone, wiredPad])
+    #expect(rig.bridge.relayUDIDsForTests == [wiredPad])
+    rig.share.device = nil // the share is gone
+    rig.bridge.stop()
+    await rig.bridge.start(.manual)
+    guard case .error(let said) = rig.bridge.state else { Issue.record("Expected a USB error")
+        return
+    }
+    #expect(said.contains("USB via 127.0.0.1 is unavailable") && rig.bridge.autoRetry)
+    #expect(rig.share.asked == 3 && rig.share.checked.count == 2) // no UDID: nothing to ask for
+    rig.share.device = wiredPad
+    await rig.bridge.start(.retry)
+    rig.sight(wiredPad)
+    #expect(rig.bridge.state.isActive && rig.saved == [wiredPad])
+}
+
+/// A UDID saved with the device, or learned for it earlier, is used as it is: the share isn't
+/// asked, and what it serves doesn't replace it.
+@MainActor @Test(arguments: [true, false])
+func aWiredBridgeWithAUDIDDoesntAskTheShare(savedInProfile: Bool) async {
+    let rig = WiredRig(sharing: wiredPhone, udid: savedInProfile ? wiredPad : nil,
+                       known: savedInProfile ? nil : wiredPad)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.status == .error) // the share refuses the saved device: it serves another
+    #expect(rig.share.asked == 0 && rig.share.checked == [wiredPad])
+    rig.share.device = wiredPad
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.state.isActive)
+    #expect(rig.share.asked == 0 && rig.bridge.relayUDIDsForTests == [wiredPad])
+    #expect(rig.bridge.udid == wiredPad && rig.saved.isEmpty)
 }
 
 // MARK: - How a bridge behaves today (1.5b): pinned before 1.6 / 2a / 2b change it

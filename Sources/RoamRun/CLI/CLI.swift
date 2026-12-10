@@ -14,6 +14,7 @@ enum CLI {
         "pair",
         "up",
         "down",
+        "share",
         "status",
         "doctor",
         "run",
@@ -149,6 +150,11 @@ enum CLI {
                                      and keeps trying, unless the bridge itself quit: then exit 1 at once
                                      with the reason)
       down <name>                    Stop a bridge, whether the app or another `roamrun up` runs it
+      share <udid> --allow <Mac>     Share one USB-connected device with one Tailscale Mac until Ctrl-C
+      up <name> --via <Mac> [-v] [-d]
+                                     Use that Mac's USB share (both Macs need this RoamRun build;
+                                     the saved device must already have a UDID and pairing;
+                                     without --via, uses the connection saved in the app)
       status [name] [--wait N] [--json]
                                      Bridge status, UDID and lock state; exits 0 only if Xcode can use
                                      the device (bridged and ready, or a bridge standing aside on this Wi-Fi);
@@ -252,6 +258,13 @@ enum CLI {
             if args[0] == "init" {
                 initSkill(args)
             } // takes no iPhone name
+            if args[0] == "share" {
+                switch parse(args) {
+                case .success(let parsed): share(parsed)
+                case .failure(let error): fail(error.message)
+                }
+                return
+            }
             let store = ProfileStore()
             let profiles = store.load()
             if let copy = store.keptUnreadable {
@@ -422,10 +435,18 @@ enum CLI {
                 down(p)
             case "up":
                 guard name != nil, let p = targets.first else { fail("which device? " + names(profiles)) }
+                let wired = parsed.values["--via"].map {
+                    WiredPeer(host: $0)
+                } ?? p.wiredPeer
                 if parsed.flags.contains("-d") {
-                    detach(p, verbose: parsed.flags.contains("-v"))
+                    detach(p, verbose: parsed.flags.contains("-v"), wiredPeer: wired)
                 } else {
-                    up(p, verbose: parsed.flags.contains("-v"), detachedChild: parsed.flags.contains(detachedFlag))
+                    up(
+                        p,
+                        verbose: parsed.flags.contains("-v"),
+                        detachedChild: parsed.flags.contains(detachedFlag),
+                        wiredPeer: wired
+                    )
                 }
             case "logs":
                 guard name != nil, let p = targets.first, words.count >= 2 else {
@@ -615,7 +636,8 @@ enum CLI {
         "--version": (["--check"], 0 ... 0),
         "doctor": (["--json"], 0 ... 1),
         "down": ([], 0 ... 1),
-        "up": (["-v", "-d", detachedFlag], 0 ... 1),
+        "up": (["-v", "-d", "--via=", detachedFlag], 0 ... 1),
+        "share": (["--allow="], 1 ... 1),
         "logs": (["--arg=", "--env=", "--url="], 0 ... 2),
         "run": (
             ["--scheme=", "--workspace=", "--project=", "--configuration=", "--logs", "--arg=", "--env=", "--url="],

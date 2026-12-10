@@ -158,6 +158,17 @@ struct TailscaleClient {
         return name.hasSuffix(".") ? String(name.dropLast()) : name
     }
 
+    func selfIPv4() throws -> String? {
+        guard let path = resolvedPath() else { throw TailscaleClientError.cliNotFound }
+        let out = try run(path, ["status", "--json"], timeout: 5)
+        if let problem = Self.stateProblem(inStatusJSON: out) {
+            throw TailscaleClientError.commandFailed(problem)
+        }
+        guard let data = out.data(using: .utf8),
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return (root["TailscaleIPs"] as? [String])?.first(where: WiredShare.isTailnetIPv4)
+    }
+
     /// Whether this tailnet issues HTTPS certificates. Off by default, and
     /// without it `tailscale serve --https=…` writes nothing at all: it prints a
     /// link to the page that turns it on and exits 0 (serve_legacy.go,

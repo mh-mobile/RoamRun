@@ -18,6 +18,8 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var externalBridges: [UUID: StatusFile.Entry] = [:]
     /// Sidebar selection — shared so the menu bar can open a given device.
     @Published var selectedID: UUID?
+    @Published var showUSBSharing = false
+    @Published private(set) var changingConnections: Set<UUID> = []
     @Published var tailscaleCLIPath: String {
         didSet {
             UserDefaults.standard.set(tailscaleCLIPath, forKey: "tailscaleCLIPath")
@@ -44,6 +46,7 @@ final class AppCoordinator: ObservableObject {
 
     let capture = BonjourCapture()
     let logStore = LogStore()
+    let usbSharing = USBSharingController()
 
     private let store = ProfileStore()
     private var tailscaleClient = TailscaleClient()
@@ -67,6 +70,7 @@ final class AppCoordinator: ObservableObject {
         }
     )
     private var bridgeObservers: [UUID: AnyCancellable] = [:]
+    private var usbObserver: AnyCancellable?
     /// Per saved device, kept across its bridges: a rebuilt one (edited endpoint, port found
     /// again) remembers what the old one learned.
     private var memories: [UUID: DeviceMemory] = [:]
@@ -215,6 +219,9 @@ final class AppCoordinator: ObservableObject {
                     self.objectWillChange.send()
                 }
             }
+        }
+        usbObserver = usbSharing.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
         }
 
         capture.onLog = { [weak self] m in
@@ -472,6 +479,12 @@ final class AppCoordinator: ObservableObject {
             where all.contains(s)
         {
             return s
+        }
+        if usbSharing.isSharing {
+            return usbSharing.connected ? .ready : .waiting
+        }
+        if usbSharing.starting {
+            return .starting
         }
         return .off
     }
@@ -940,6 +953,69 @@ final class AppCoordinator: ObservableObject {
 
     // MARK: - Bridging
 
+    func wiredPeer(for id: UUID) -> WiredPeer? {
+        if let external = externalBridges[id] {
+            return external.wiredPeer
+        }
+        return profile(id)?.wiredPeer
+    }
+
+    func macName(for peer: WiredPeer) -> String {
+        tailscaleDevices.first(where: {
+            $0.ips.contains(peer.host)
+        })?.name ?? peer.host
+    }
+
+    /// An explicit UI change can take over a Terminal bridge once it has stopped.
+    func setConnection(_ id: UUID, via peer: WiredPeer?) async -> String? {
+        guard Snapshot.path == nil,
+              Snapshot.fakeProfiles == nil else { return "Connections are disabled in this preview." }
+        guard !changingConnections.contains(id) else {
+            return "This device's connection is already being changed. Try again when that has finished."
+        }
+        guard profile(id) != nil else { return "This device is no longer available." }
+        if let peer {
+            guard WiredShare.isTailnetIPv4(peer.host) else { return "Choose the USB Mac's Tailscale IPv4 address." }
+        }
+        changingConnections.insert(id)
+        defer { changingConnections.remove(id) }
+        let live = StatusFile.read()[id]
+        let elsewhere = live.map {
+            $0.pid != getpid()
+        } == true
+        let wasOn = elsewhere || bridges[id].map {
+            $0.state != .off
+        } == true
+        if elsewhere {
+            stopExternalBridge(id)
+            let deadline = Date().addingTimeInterval(8)
+            while StatusFile.otherOwner(of: id) != nil, Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard StatusFile.otherOwner(of: id) == nil else {
+                return "The Terminal bridge is still stopping. Try again in a moment."
+            }
+            refreshExternalBridges()
+        }
+        guard let index = profiles.firstIndex(where: {
+            $0.id == id
+        }) else { return "This device is no longer saved." }
+        let previous = profiles[index].wiredPeer
+        profiles[index].wiredPeer = peer
+        guard persist() else {
+            profiles[index].wiredPeer = previous
+            return Self.saveFailedWarning
+        }
+        guard let updated = profile(id) else { return "This device is no longer saved." }
+        bridges[id]?.stop()
+        install(newBridge(updated))
+        if wasOn {
+            startBridge(updated)
+        }
+        logStore.log("connection set to \(peer.map { "USB via " + $0.host } ?? "the device's VPN")", device: id)
+        return nil
+    }
+
     func startBridge(_ profile: DeviceProfile) {
         // Screenshot mode's fake devices are for looking at: no real bridge, no saved state.
         guard Snapshot.fakeProfiles == nil, let bridge = bridgeToStart(profile.id) else { return }
@@ -1087,6 +1163,11 @@ final class AppCoordinator: ObservableObject {
     private var tailscaleRefresh = 0
 
     func refreshTailscale() {
+        if let fake = Snapshot.fakeMacs {
+            tailscaleDevices = fake
+            tailscaleError = nil
+            return
+        }
         let client = tailscaleClient
         tailscaleRefresh += 1
         let mine = tailscaleRefresh
@@ -1671,6 +1752,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func shutdown() {
+        usbSharing.stop()
         capture.stop()
         stopOTA() // the serve entry would otherwise point at a dead port
         for bridge in bridges.values {

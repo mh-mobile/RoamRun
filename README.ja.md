@@ -118,6 +118,38 @@ RoamRun では、デバイスへのつながりを「ブリッジ」と呼びま
 
 動かないときは `roamrun doctor` を実行します。Mac、Tailscale、デバイスの順に確かめて、直し方を表示します。それでも直らないときは、[困ったとき](#困ったとき)の表を見てください。
 
+### 別の Mac につないだ USB を使う
+
+iPhone を別の Mac に USB でつなぎ、その Mac を通して Xcode から使えます。どちらの Mac にも、Tailscale と同じ RoamRun が必要です。Xcode を使う Mac は、先に iPhone とペアリングしておきます。RoamRun には、その iPhone を保存しておいてください。UDID なしで保存したデバイスは、USB をつないだ Mac から UDID を受け取ります。RoamRun がその UDID を保存するのは、Xcode を使う Mac のペアリングと照らして、同じデバイスだと確かめてからです。
+
+2026-12-09 に、Wi-Fi をオフにした iPhone Air（iOS 27.2.1）で通して動かしました。Xcode は Mac Studio で動かし、ケーブルは MacBook Pro につなぎました。試した組み合わせは 3 つです。1 つ目はアプリの USB 共有と `roamrun up <name> --via <Mac>` です。2 つ目は `roamrun share` と `roamrun up <name> --via <Mac>` です。3 つ目は、アプリで保存した接続方法と、アプリから始めたブリッジです。最後の組み合わせでは、続けて `--via` なしの `roamrun up` も動かしました。どの場合も、USB 越しのブリッジが Ready になり、`devicectl` でアプリを起動できました。lldb をアタッチするとブレークポイントで止まり、`roamrun down` のあとに補助プロセスは残りませんでした。iPadOS 27.0.1 の iPad Air でも、`roamrun share` と `--via` の組み合わせで同じ確認が通りました。デバッグ中にケーブルを抜くと、そのデバッグセッションは終わります。差し直すとブリッジはひとりでに戻り、新しいセッションでアタッチできました。
+
+2026-12-10 には、UDID なしで保存した iPad を `roamrun share` 越しにブリッジしました。`roamrun up <name> --via <Mac>` と、アプリで保存した接続方法の両方で動かし、どちらでも UDID は共有から受け取りました。別のデバイスを共有した状態では、`roamrun up <name> --via <Mac>` でもアプリでも、ブリッジはエラーで止まり、何も保存しませんでした。アプリでは、そのあと iPad を共有して「Try Again」を押すと、ブリッジがつながりました。
+
+1. ケーブルをつないだ Mac で、RoamRun のツールバーかメニューバーから **USB Sharing** を開きます。つないだ iPhone と Xcode を使う Mac を選び、**Start Sharing** を押します。
+2. Xcode を使う Mac で、保存した iPhone を選び、**Connection → Change… → USB on another Mac** を選びます。ケーブルをつないだ Mac を選んで保存し、ブリッジを始めます。
+3. Xcode で iPhone を選びます。両方の Mac で RoamRun を動かしたままにし、iPhone はつないでロックを解除しておきます。共有のウインドウを閉じても、共有は続きます。**Stop Sharing** を押すか、アプリを終了すると止まります。
+
+選んだ接続方法は保存され、アプリも `roamrun up` もそれを使います。ワイヤレスに戻すには、**Direct to device** を選びます。ターミナルで動かしているブリッジは、**Manage in RoamRun** を押すと、接続方法をそのままにしてアプリへ移せます。
+
+ターミナルからも同じことができます。ケーブルをつないだ Mac では、次のコマンドを実行したままにします。止めるときは Ctrl-C を押します。
+
+```sh
+roamrun share <iphone-udid> --allow <xcode-mac-tailscale-ip>
+```
+
+Xcode を使う Mac では、次のように実行します。
+
+```sh
+roamrun down iPhone                     # すでにブリッジが動いている場合
+roamrun up iPhone --via <usb-mac-tailscale-ip> -d
+roamrun status iPhone --wait 60
+```
+
+通信は「Xcode を使う Mac → Tailscale → ケーブルをつないだ Mac → USB → iPhone」の順に流れます。ブリッジは、iPhone の VPN を使いません。[デバイス操作](#デバイスの画面を見て操作する)はこの共有を通らず、これまでどおり iPhone 自身の VPN でつながります。共有する側は、Tailscale の IPv4 アドレスの TCP ポート 42177 で待ち受け、選んだ Mac とデバイスの接続だけを受け付けます。サブネットルートや Tailscale Serve の設定は変えません。
+
+`--via` は、その回の CLI のブリッジだけに効きます。`-d` を付けたときも同じです。iPhone のワイヤレス用のアドレスは保存されたままなので、あとで戻せます。`status` は `USB` と表示し、`doctor` は動いている USB の経路を確かめます。iPhone の RemotePairing のポートが変わったときは、保存したポートを更新してからやり直してください。
+
 ## Mac から離れて作業する
 
 - **ブリッジを始めるには、インターネット接続のある Wi-Fi にデバイスを接続しておきます**。カフェやホテルの Wi-Fi、モバイルルーター、別の電話のテザリングが使えます。モバイル通信だけでは始められません。デバイス自身のテザリングも使えません。

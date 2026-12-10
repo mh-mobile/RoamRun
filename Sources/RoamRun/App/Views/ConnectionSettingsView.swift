@@ -1,0 +1,119 @@
+import SwiftUI
+
+struct ConnectionSettingsView: View {
+    @EnvironmentObject private var coordinator: AppCoordinator
+    @Environment(\.dismiss) private var dismiss
+    let profile: DeviceProfile
+    @State private var useUSB: Bool
+    @State private var host: String
+    @State private var saving = false
+    @State private var error: String?
+
+    init(profile: DeviceProfile, current: WiredPeer?) {
+        self.profile = profile
+        _useUSB = State(initialValue: current != nil)
+        _host = State(initialValue: current?.host ?? "")
+    }
+
+    private var macs: [MeshDevice] {
+        coordinator.tailscaleDevices
+            .filter {
+                $0.isMac && $0.ipv4.map(WiredShare.isTailnetIPv4) == true
+            }
+            .sorted {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Connection").font(.title2.weight(.semibold))
+            Text("Choose how this Mac reaches \(profile.displayName).")
+                .foregroundStyle(.secondary)
+            Picker("Connection", selection: $useUSB) {
+                Text("Direct to device").tag(false)
+                Text("USB on another Mac").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityIdentifier("device-connection-picker")
+
+            if useUSB {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Mac with the USB cable").font(.headline)
+                    HStack {
+                        Picker("USB Mac", selection: $host) {
+                            Text("Choose a Mac…").tag("")
+                            if !host.isEmpty && !macs.contains(where: {
+                                $0.ipv4 == host
+                            }) {
+                                Text("\(host) — saved Mac").tag(host)
+                            }
+                            ForEach(macs) { mac in
+                                Text(mac.label).tag(mac.ipv4 ?? "")
+                            }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("usb-host-picker")
+                        Button {
+                            coordinator.refreshTailscale()
+                        } label: {
+                            Label("Refresh Macs", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        }
+                        .help("Refresh Macs")
+                    }
+                    Text(
+                        "On that Mac, open RoamRun → USB Sharing, select the iPhone, and allow this Mac. Keep the iPhone connected and unlocked."
+                    )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    if let message = coordinator.tailscaleError {
+                        Text(message).font(.callout).foregroundStyle(.orange)
+                    }
+                }
+            } else {
+                Text("Reach the device through its own VPN connection. On the same Wi‑Fi, Xcode connects directly.")
+                    .foregroundStyle(.secondary)
+            }
+            Text("The connection is remembered. Changing it reconnects a running bridge.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let error {
+                Text(error).font(.callout).foregroundStyle(.red)
+            }
+            Divider()
+            HStack {
+                if saving {
+                    ProgressView().controlSize(.small)
+                    Text("Updating connection…").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Cancel", role: .cancel) {
+                    dismiss()
+                }.keyboardShortcut(.cancelAction)
+                Button("Save Connection") {
+                    saving = true
+                    error = nil
+                    Task {
+                        error = await coordinator.setConnection(profile.id, via: useUSB ? WiredPeer(host: host) : nil)
+                        saving = false
+                        if error == nil {
+                            dismiss()
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(useUSB && !WiredShare.isTailnetIPv4(host))
+                .accessibilityIdentifier("save-device-connection")
+            }
+        }
+        .padding(24)
+        .frame(width: 510)
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
+        .onAppear {
+            coordinator.refreshTailscale()
+        }
+    }
+}

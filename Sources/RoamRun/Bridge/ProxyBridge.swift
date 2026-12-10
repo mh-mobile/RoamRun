@@ -32,7 +32,7 @@ final class ProxyBridge: ObservableObject {
     var network: DeviceNetwork? {
         switch link {
         case .waiting: return nil
-        case .wifi: return .wifi
+        case .wifi: return wiredPeer == nil ? .wifi : .usb
         case .cellular, .paused: return .cellular
         }
     }
@@ -172,17 +172,49 @@ final class ProxyBridge: ObservableObject {
     private let statusDir: URL
     private let statusLive: StatusFile.Liveness
     private let env: BridgeEnv
+    private let wiredPeer: WiredPeer?
+    /// The UDID a USB bridge asks the share for: the saved one, else the one the share serves.
+    private let wiredIdentity: WiredIdentity?
+    /// The UDIDs this start's relays ask the share for (tests).
+    var relayUDIDsForTests: [String?] {
+        ([controlRelay].compactMap {
+            $0
+        } + tunnelRelays.values).map(\.udid)
+    }
+
+    /// What is dialed, for messages: the USB Mac, else the device's VPN address.
+    private var route: String {
+        wiredPeer.map {
+            "USB via " + $0.host
+        } ?? profile.providerIP
+    }
 
     init(profile: DeviceProfile, statusDir: URL = ProfileStore.directory,
          statusLive: @escaping StatusFile.Liveness = StatusFile.isRoamRun, env: BridgeEnv = .live,
-         memory: DeviceMemory = DeviceMemory())
+         memory: DeviceMemory = DeviceMemory(), wiredPeer: WiredPeer? = nil)
     {
         self.profile = profile
         self.memory = memory
         memory.adopt(profile.udid)
         self.statusDir = statusDir
         self.statusLive = statusLive
-        self.env = env
+        let wiredPeer = wiredPeer ?? profile.wiredPeer
+        self.wiredPeer = wiredPeer
+        var configured = env
+        let identity = wiredPeer.map { _ in
+            WiredIdentity(saved: memory.udid)
+        }
+        wiredIdentity = identity
+        if let wiredPeer, let identity {
+            let check = env.checkWiredTCP, ask = env.askWiredUDID
+            configured.checkTCP = { _, port in
+                guard let udid = await identity.udid(asking: {
+                    await ask(wiredPeer)
+                }) else { return false }
+                return await check(wiredPeer, udid, port)
+            }
+        }
+        self.env = configured
         self.dnsProxy = env.makeRecord()
         Self.all.add(self)
         env.listenForClaims()
@@ -224,6 +256,7 @@ final class ProxyBridge: ObservableObject {
         generation += 1
         let gen = generation
         teardown() // a failed or repeated start must not leave relays/timers behind
+        wiredIdentity?.forget() // the share's word, never matched: it is asked again
         warmingUp = false
         awayTicks = 0
         stuckRenewals = 0
@@ -280,7 +313,7 @@ final class ProxyBridge: ObservableObject {
         }
         guard gen == generation else { return }
 
-        setState(.starting("Probing \(profile.providerIP):\(profile.remotePairingPort)"))
+        setState(.starting("Probing \(route):\(profile.remotePairingPort)"))
         var reachable = await env.checkTCP(profile.providerIP, profile.remotePairingPort)
         if reachable {
             pingsNotRun = 0
@@ -306,6 +339,14 @@ final class ProxyBridge: ObservableObject {
         guard gen == generation else { return }
         guard reachable else {
             unreachable = true
+            if let wiredPeer {
+                setState(
+                    .error(
+                        "USB via \(wiredPeer.host) is unavailable — keep roamrun share running there with this Mac allowed, and the iPhone connected and unlocked"
+                    )
+                )
+                return
+            }
             setState(
                 .error(
                     "\(profile.providerIP) did not respond on RemotePairing port \(profile.remotePairingPort) — the device may be locked or asleep (unlock it and keep the screen on), off Wi-Fi, or its mesh VPN may be off"
@@ -421,7 +462,7 @@ final class ProxyBridge: ObservableObject {
 
         activatedAt = env.now()
         setState(.active(localPort: localPort, tunnelPorts: []))
-        log("bridge active: \(profile.providerIP) relayed locally on \(localIP):\(localPort)")
+        log("bridge active: \(route) relayed locally on \(localIP):\(localPort)")
         lastRenewal = env.now()
         evaluate() // a control channel may have opened while starting, when evaluate() ignores it
         renewTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
@@ -511,7 +552,9 @@ final class ProxyBridge: ObservableObject {
         var attempt = 1
         while true {
             let relay = Relay(localIP: localIP, localPort: localPort, remoteIP: profile.providerIP,
-                              remotePort: remotePort, spare: tunnelPort != nil, clock: env.relayClock,
+                              remotePort: remotePort, spare: tunnelPort != nil, wiredPeer: wiredPeer,
+                              udid: wiredIdentity?.current ?? profile.udid,
+                              clock: env.relayClock,
                               onOpenCountChange: onOpenCountChange,
                               onFailure: { [weak self] relay in
                                   Task { @MainActor in
@@ -647,6 +690,12 @@ final class ProxyBridge: ObservableObject {
     /// sequentially, so pre-open the next ones for the retry.
     // ponytail: fixed lookahead of 16; widen if the device skips further ahead.
     func onTunnelPortDiscovered(_ port: UInt16, localIP: String) { // internal for tests
+        // Over USB, no tunnel before this Mac's pairing has named the device the share serves:
+        // it may be another one, and would be used under this device's name.
+        guard wiredIdentity?.unconfirmed == nil else {
+            log("tunnel port \(port) not relayed: this Mac's pairing hasn't named the shared device yet")
+            return
+        }
         // Hit: a lookahead relay was already listening when remotepairingd dialed this port.
         let hit = tunnelRelays[port] != nil
         let jump = lastTunnelPort.map {
@@ -815,6 +864,12 @@ final class ProxyBridge: ObservableObject {
             return
         }
         unrecognizedSince = nil // recognized after all
+        // This Mac's pairing names the saved device: the share's must be the same one.
+        if let shared = wiredIdentity?.unconfirmed, WiredRequest.identity(shared) != WiredRequest.identity(udid) {
+            onOtherShare(shared, named: udid)
+            return
+        }
+        wiredIdentity?.confirm()
         // Learned once; a different one later is suspicious (spoofed log line) — don't save it.
         if let known = self.udid, known.caseInsensitiveCompare(udid) != .orderedSame {
             log("ignoring UDID \(udid) reported for our record (saved: \(known))")
@@ -902,10 +957,12 @@ final class ProxyBridge: ObservableObject {
         } ?? 0
         let heard = tunnelCarriesTraffic
         let next = Link.next(link, .init(controlOpen: controlOpen, heard: heard, controlGoneFor: gone, probe: probe,
-                                         keepOnCellular: env.keepOnCellular(), now: env.now()))
+                                         keepOnCellular: env.keepOnCellular(), now: env.now(),
+                                         wired: wiredPeer != nil))
         if next != link {
             link = next
         } // @Published would redraw every view on each tick otherwise
+        guard wiredPeer == nil else { return } // over USB there is no cellular to pause on or probe for
         if pausedOnCellular {
             // Whatever remotepairingd dials into the tunnel relays meanwhile goes too.
             for relay in tunnelRelays.values where relay.openCount > 0 {
@@ -1055,7 +1112,8 @@ final class ProxyBridge: ObservableObject {
             .init(pid: getpid(), cli: env.cliRunning(), udid: udid, status: s.title, detail: detail,
                   ready: s == .ready, tunnelPorts: ports, updated: env.now(),
                   state: s.rawValue, started: StatusFile.myStart,
-                  network: s == .ready || pausedOnCellular ? network?.rawValue : nil),
+                  network: s == .ready || pausedOnCellular ? network?.rawValue : nil,
+                  wiredPeer: wiredPeer),
             in: statusDir,
             live: statusLive,
             claim: claim,
@@ -1067,6 +1125,7 @@ final class ProxyBridge: ObservableObject {
     /// (re-registered) or RemotePairing port (restarted). Returns the profile
     /// with whatever was learned, and whether the device answers there.
     private func relocate(gen: Int) async -> (DeviceProfile, Bool) {
+        guard wiredPeer == nil else { return (profile, false) }
         var p = profile
         /// A new address Tailscale gave its name that didn't answer at the known port: scanned
         /// instead of the old one, and taken only if the scan finds RemotePairing there.
@@ -1223,15 +1282,13 @@ final class ProxyBridge: ObservableObject {
                     } // asleep: keep nudging
                     return
                 }
-                log(
-                    "\(profile.providerIP):\(profile.remotePairingPort) no longer answers — looking for the device again"
-                )
+                log("\(route):\(profile.remotePairingPort) no longer answers — looking for the device again")
                 generation += 1
                 teardown()
                 unreachable = true
                 setState(
                     .error(
-                        "\(profile.displayName) no longer answers on \(profile.providerIP):\(profile.remotePairingPort). RoamRun keeps retrying."
+                        "\(profile.displayName) no longer answers on \(route):\(profile.remotePairingPort). RoamRun keeps retrying."
                     )
                 )
             }
@@ -1316,6 +1373,7 @@ final class ProxyBridge: ObservableObject {
     /// away both keep bridging (a "home" already stood it aside). Only the 10 s check while
     /// bridging passes it; starting and resuming always look.
     private func isHome(pathCheckEvery: TimeInterval? = nil) async -> Bool {
+        guard HomeRule.checkLAN(wired: wiredPeer != nil) else { return decided(false, "USB relay selected") }
         // The memory outlives this bridge: a write after it was stopped or rebuilt is stale.
         let bridging = state.isActive, now = env.now(), gen = generation
         // Not bridging: try a name known to be the device's advert before any `log show`.
@@ -1527,6 +1585,30 @@ final class ProxyBridge: ObservableObject {
         )
     }
 
+    /// The USB Mac shares another device than the one this Mac's pairing names for our record.
+    /// Neither UDID is saved, and no tunnel is warmed up or relayed (onTunnelPortDiscovered); a
+    /// second sighting is believed, as in onOtherDevice, and the share's word is dropped with it.
+    private func onOtherShare(_ shared: String, named udid: String) {
+        guard state.isActive else { return }
+        if let first = otherDeviceSince, env.now().timeIntervalSince(first) < 20 {
+            return
+        }
+        guard let first = otherDeviceSince, env.now().timeIntervalSince(first) < 300 else {
+            otherDeviceSince = env.now()
+            log("the USB Mac shares \(shared), not this device (\(udid)) — waiting to see it again")
+            return
+        }
+        log("the USB Mac shares \(shared), not this device (\(udid))")
+        stop()
+        wiredIdentity?.forget()
+        memory.block = .pairingLost
+        setState(
+            .error(
+                "\(route) shares another device than \(profile.displayName). Share \(profile.displayName) there, then start the bridge again."
+            )
+        )
+    }
+
     static var noAddressMessage: String {
         "This Mac has no address on \(InterfaceMonitor.lanInterface) (its LAN interface), so there is nothing to relay on. The bridge resumes when it reconnects."
     }
@@ -1605,8 +1687,9 @@ final class ProxyBridge: ObservableObject {
     /// A Tailscale ping of the device, noting when this Mac's side couldn't run it.
     private func pingDevice(_ ip: String) async -> TailscaleClient.Ping {
         let ping = env.ping, gen = generation
+        let target = wiredPeer?.host ?? ip
         let r = await Blocking.run {
-            ping(ip)
+            ping(target)
         }
         guard gen == generation else { return r } // a stopped or restarted start's ping says nothing now
         if case .couldNotRun(let why) = r {
@@ -1651,6 +1734,10 @@ final class ProxyBridge: ObservableObject {
 /// - resuming: several misses in a row, never CoreDevice (it keeps a
 ///   just-closed bridge's link for minutes, looking like a direct one).
 enum HomeRule {
+    static func checkLAN(wired: Bool) -> Bool {
+        !wired
+    }
+
     static let fullCheckEvery: TimeInterval = 300
     static let missesBeforeResume = 3
 
@@ -1713,5 +1800,63 @@ enum HomeRule {
             return !meCLI
         }
         return myPID > other.pid
+    }
+}
+
+/// A USB bridge's UDID. A device saved without one takes the share's until remotepairingd
+/// names the saved device from this Mac's pairing; only then is it saved, as any learned UDID.
+/// Until then no tunnel is relayed, and each start asks the share again: it may serve another
+/// device by now.
+final class WiredIdentity: @unchecked Sendable {
+    private let lock = NSLock()
+    private var udid: String?
+    private var fromShare = false
+
+    init(saved: String?) {
+        udid = saved.flatMap {
+            WiredRequest.identity($0) == nil ? nil : $0
+        }
+    }
+
+    var current: String? {
+        lock.withLock {
+            udid
+        }
+    }
+
+    /// The share's answer, not yet matched to this Mac's pairing.
+    var unconfirmed: String? {
+        lock.withLock {
+            fromShare ? udid : nil
+        }
+    }
+
+    func confirm() {
+        lock.withLock {
+            fromShare = false
+        }
+    }
+
+    /// Drops the share's answer; a saved or confirmed UDID stays.
+    func forget() {
+        lock.withLock {
+            guard fromShare else { return }
+            udid = nil
+            fromShare = false
+        }
+    }
+
+    func udid(asking ask: () async -> String?) async -> String? {
+        if let known = current {
+            return known
+        }
+        guard let shared = await ask() else { return nil }
+        return lock.withLock {
+            if udid == nil {
+                udid = shared
+                fromShare = true
+            }
+            return udid
+        }
     }
 }
