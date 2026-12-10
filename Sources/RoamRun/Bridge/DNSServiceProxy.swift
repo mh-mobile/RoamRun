@@ -33,11 +33,11 @@ final class DNSServiceProxy: @unchecked Sendable {
     /// -1: a renew couldn't replace it (the old one didn't stop, or the new one didn't launch).
     var onExit: ((Int32) -> Void)?
 
-    /// mDNS registered the record under another instance name than asked — the name was
-    /// taken on the network — and this is the one it got.
-    var onRenamed: ((String) -> Void)?
-    /// The instance name, type and domain the running registration asked for.
-    private var asked = (instance: "", type: "", domain: "")
+    /// mDNS registered the record, under this instance name: another than asked when that one
+    /// was taken on the network.
+    var onRegistered: ((String) -> Void)?
+    /// The type and domain the running registration asked for.
+    private var asked = (type: "", domain: "")
 
     /// - Parameters:
     ///   - instanceName: captured service instance name (republished verbatim)
@@ -52,7 +52,7 @@ final class DNSServiceProxy: @unchecked Sendable {
         let args = Self.arguments(instanceName: instanceName, serviceType: serviceType, domain: domain, port: port,
                                   host: host, ip: ip, txt: txt, interfaces: InterfaceMonitor.ipv4Addresses())
         lastArgs = args
-        asked = (instanceName, serviceType, domain)
+        asked = (serviceType, domain)
         guard spawn(args) else { throw CocoaError(
             .executableLoad,
             userInfo: [NSLocalizedDescriptionKey: "dns-sd -P failed to launch"]
@@ -79,7 +79,7 @@ final class DNSServiceProxy: @unchecked Sendable {
             )
         }
         lastArgs = args
-        asked = (instanceName, serviceType, domain)
+        asked = (serviceType, domain)
         guard spawn(args) else { throw CocoaError(
             .executableLoad,
             userInfo: [NSLocalizedDescriptionKey: "dns-sd -P failed to launch"]
@@ -156,11 +156,10 @@ final class DNSServiceProxy: @unchecked Sendable {
         let me = Weak(self)
         let asked = asked
         _ = LineReader(out) { line in
-            guard let got = Self.registeredInstance(in: line, type: asked.type, domain: asked.domain),
-                  got != asked.instance else { return }
+            guard let got = Self.registeredInstance(in: line, type: asked.type, domain: asked.domain) else { return }
             DispatchQueue.main.async {
                 guard let self = me.value, self.process === task else { return }
-                self.onRenamed?(got)
+                self.onRegistered?(got)
             }
         }
         task.terminationHandler = { t in

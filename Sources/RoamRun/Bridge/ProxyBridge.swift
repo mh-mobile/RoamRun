@@ -229,7 +229,7 @@ final class ProxyBridge: ObservableObject {
         stuckRenewals = 0
         unrecognizedSince = nil
         otherDeviceSince = nil
-        registeredAs = nil
+        nameTaken = false
         lastTunnelPort = nil
         activatedAt = .distantFuture
         if policy.clearsScanPause {
@@ -383,9 +383,9 @@ final class ProxyBridge: ObservableObject {
                 self?.helperDied(what, gen: gen)
             }
         }
-        dnsProxy.onRenamed = { [weak self] got in
+        dnsProxy.onRegistered = { [weak self] got in
             Task { @MainActor in
-                self?.recordRenamed(got, gen: gen)
+                self?.recordRegistered(got, gen: gen)
             }
         }
         guard subscribed else {
@@ -812,7 +812,7 @@ final class ProxyBridge: ObservableObject {
     /// dialed it. Burn that attempt ourselves so the lookahead relays are up
     /// before the user's first Run.
     private func onDeviceReachable(instance: String, udid: String) {
-        guard instance == profile.instanceName || instance == registeredAs else {
+        guard instance == profile.instanceName else {
             // The device's own advert, seen live while bridging: lets isHome skip `log show`.
             if let mine = self.udid, udid.caseInsensitiveCompare(mine) == .orderedSame {
                 seenAdvert = (instance, env.now())
@@ -1454,28 +1454,26 @@ final class ProxyBridge: ObservableObject {
         return iface == InterfaceMonitor.lanInterface && !out.contains("gateway:") // exact: en1 isn't en10
     }
 
-    /// Without `log stream` no tunnel port is ever found; without `dns-sd` the
-    /// record is gone. Either way the bridge only looks alive: fail it, and the
-    /// error retry starts it afresh.
-    /// Another record on the network has the device's instance name, so mDNS renamed ours. Kept up:
+    /// When another record on the network has the device's instance name, mDNS renames ours. Kept up:
     /// another Mac bridging the device here does that, and its own record still works for it.
-    /// But what remotepairingd reports for the name may be the other record's: no UDID is learned from it.
-    private func recordRenamed(_ got: String, gen: Int) {
-        guard gen == generation, registeredAs == nil else { return }
-        registeredAs = got
+    /// But what remotepairingd reports for the name may be the other record's: no UDID is learned from it
+    /// until a renew gets the name back.
+    private func recordRegistered(_ got: String, gen: Int) {
+        let taken = got != profile.instanceName
+        guard gen == generation, taken != nameTaken else { return }
+        nameTaken = taken
         log(
-            "Bonjour name \(profile.instanceName) is taken on this network (another Mac bridging \(profile.displayName) here?) — ours was registered as \(got)"
+            taken
+                ? "Bonjour name \(profile.instanceName) is taken on this network (another Mac bridging \(profile.displayName) here?) — ours was registered as \(got)"
+                : "Bonjour name \(profile.instanceName) is ours again"
         )
     }
 
-    /// The name mDNS gave this start's record instead of the asked one (recordRenamed): ours, not the device's
-    /// own advert. ponytail: an advert remotepairingd resolves before dns-sd's line arrives is still taken as the
-    /// device's; it is seen again within the minute.
-    private var registeredAs: String?
-    private var nameTaken: Bool {
-        registeredAs != nil
-    }
+    private var nameTaken = false
 
+    /// Without `log stream` no tunnel port is ever found; without `dns-sd` the
+    /// record is gone. Either way the bridge only looks alive: fail it, and the
+    /// error retry starts it afresh.
     private func helperDied(_ what: String, gen: Int) {
         guard gen == generation else { return }
         log(what)

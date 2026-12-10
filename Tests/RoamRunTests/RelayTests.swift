@@ -936,7 +936,7 @@ extension TimingSensitive.RelayOnLocalhost {
 
 @MainActor private final class LateRecord: BonjourRecord {
     var onExit: ((Int32) -> Void)?
-    var onRenamed: ((String) -> Void)?
+    var onRegistered: ((String) -> Void)?
     var announced = false
     func register(instanceName: String, serviceType: String, domain: String,
                   port: UInt16, host: String, ip: String, txt: [String: String]) throws

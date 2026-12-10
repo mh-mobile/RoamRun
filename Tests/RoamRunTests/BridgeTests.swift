@@ -1002,7 +1002,8 @@ func claimOutcomes(_ c: ClaimCase) async {
 }
 
 /// mDNS renamed the record (another record has the device's name here, e.g. another Mac bridging
-/// it): the bridge stays up, but learns no UDID from what is reported for that name (#24).
+/// it): the bridge stays up, but learns no UDID from what is reported for that name (#24), until a
+/// renew gets the name back.
 @MainActor @Test(arguments: [true, false])
 func aRenamedRecordKeepsTheBridgeButLearnsNoUDID(renamed: Bool) async {
     let rig = Rig()
@@ -1013,25 +1014,28 @@ func aRenamedRecordKeepsTheBridgeButLearnsNoUDID(renamed: Bool) async {
     }
     await rig.bridge.start(.manual)
     #expect(rig.bridge.status == .waiting && rig.bridge.udid == nil)
+    let name = rig.bridge.profile.instanceName, udid = "00008130-000D00000000D004"
     let stopped = rig.record.stopped // start() clears any earlier record
+    rig.record.onRegistered?(renamed ? "\(name) (2)" : name)
     if renamed {
-        rig.record.onRenamed?("\(rig.bridge.profile.instanceName) (2)")
         #expect(await eventuallyOnMain {
             lines.contains {
                 $0.contains("is taken on this network")
             }
         })
     }
-    rig.watcher.subscribers[rig.id]?.onDevice(rig.bridge.profile.instanceName, "00008130-000D00000000D004")
+    rig.watcher.subscribers[rig.id]?.onDevice(name, udid)
     #expect(rig.bridge.status == .waiting && rig.record.stopped == stopped)
     #expect((rig.bridge.udid == nil) == renamed)
-    // Our renamed record, resolved with the device's UDID, isn't taken for the device's own advert
-    // (which the home check would then find answering: our own relay).
-    if renamed {
-        rig.bridge.memory.adopt("00008130-000D00000000D004")
-        rig.watcher.subscribers[rig.id]?.onDevice("\(rig.bridge.profile.instanceName) (2)", "00008130-000D00000000D004")
-        #expect(rig.bridge.memory.homeAdvert == nil)
-    }
+    guard renamed else { return }
+    rig.record.onRegistered?(name)
+    #expect(await eventuallyOnMain {
+        lines.contains {
+            $0.contains("is ours again")
+        }
+    })
+    rig.watcher.subscribers[rig.id]?.onDevice(name, udid)
+    #expect(rig.bridge.udid == udid)
 }
 
 /// The three ways retries stop today, and that any start() turns them back on.
