@@ -5,6 +5,47 @@ import DeviceControl
 import os
 import ImageIO
 
+/// A connection still being made when the device got another one fails without a word: what it
+/// met (a port that refused) isn't the device's now, and would have it searched for.
+/// Waited for without holding a thread: the connection is made on one from the same few.
+@Test func aReplacedConnectionsFailureIsntReported() async throws {
+    let dir = scratchDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try scratchPairing(at: DeviceControlWire.pairingFile(udid: "UDID-1", in: dir))
+    let previous = StandInDevice(), replacement = StandInDevice()
+    previous.goneWhenChecked = true
+    previous.check()
+    let release = DispatchSemaphore(value: 0), reported = Counter()
+    previous.connectHold = release
+    previous.connectFailing = DeviceSession.Failure.notBegun("RemotePairing port: Connection refused")
+    let hub = DeviceControlHub(directory: dir, key: { _ in
+        scratchKey
+    }) { target, _, _ in
+        target.port == 1 ? previous : replacement
+    }
+    defer { release.signal()
+        hub.stop()
+    }
+    hub.onUnreached = { _, _ in
+        reported.bump()
+    }
+    let id = UUID()
+    hub.update([.init(id: id, name: "iPhone", ip: "127.0.0.1", port: 1, udid: "UDID-1")])
+    try #require(await eventually {
+        previous.calls.contains("connect")
+    })
+    hub.update([.init(id: id, name: "iPhone", ip: "127.0.0.1", port: 2, udid: "UDID-1")])
+    try #require(hub.session(of: id) === replacement && replacement.isOpen)
+    #expect(previous.calls.contains("letGo"))
+    release.signal()
+    try #require(await eventually {
+        previous.calls.contains("connectEnded")
+    })
+    try await Task.sleep(for: .milliseconds(500)) // what the hub does once it returns
+    #expect(reported.value == 0)
+    #expect(hub.session(of: id) === replacement && replacement.isOpen)
+}
+
 /// `roamrun look` / `tap` reach the app over a socket only this user can open; with no app
 /// listening, they are told so.
 @Test func theControlSocketAnswersAndIsThisUsersAlone() throws {

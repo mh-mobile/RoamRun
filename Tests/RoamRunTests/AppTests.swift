@@ -15,6 +15,28 @@ import Testing
     #expect(AppID.carriedOver(old: marked, new: nil) == nil) // deleted settings stay deleted
 }
 
+/// The `roamrun` command is a link to the app's binary: what runs it still finds the app, and its version.
+@Test func theAppIsFoundThroughALinkToItsBinary() throws {
+    let dir = scratchDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let contents = dir.appendingPathComponent("RoamRun.app/Contents")
+    let binary = contents.appendingPathComponent("MacOS/RoamRun")
+    let link = dir.appendingPathComponent("bin/roamrun")
+    for folder in [binary, link] {
+        try FileManager.default.createDirectory(
+            at: folder.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+    }
+    try Data().write(to: binary)
+    try PropertyListSerialization
+        .data(fromPropertyList: ["CFBundleShortVersionString": "9.8.7"], format: .xml, options: 0)
+        .write(to: contents.appendingPathComponent("Info.plist"))
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: binary)
+    #expect(Bundle.app(of: binary)?.versionText == "9.8.7")
+    #expect(Bundle.app(of: link)?.versionText == "9.8.7")
+}
+
 @Test func openAtLoginSurvivesALostRegistration() {
     // Never chosen here: whatever the system says.
     #expect(AppCoordinator.loginItem(saved: nil, status: .notRegistered) == (on: false, register: false))

@@ -49,6 +49,22 @@ When in trouble, run `roamrun doctor` first.
   again; then put the folder back before you open RoamRun or run `roamrun`. Whether the
   permission stays cleared with the folder put back hasn't been tried, nor whether device control
   then opens its devices as before.
+- **Device control's Set Up can stay on “Waiting for the device…”** while the device goes back to its
+  list ([#281](https://github.com/mh-mobile/RoamRun/issues/281); the cause isn't known). From
+  0.15.0, what came is logged: cancel and, before quitting RoamRun, open Activity log on the
+  device's page. Look at the lines from this try's “listening on” to its “not kept”.
+  - “a connection from”: something reached RoamRun, and a line after it says why it ended before a
+    code was shown (“the wait ended” is your Cancel). The address is the one on the local network or
+    the cable, IPv4 or IPv6, not Tailscale's. Other programs on the network can connect too, but an
+    address you don't know may be the device's all the same.
+  - No line with “a connection” between the two: nothing reached RoamRun. Look at the Mac's firewall, and
+    at the network between the two.
+  - “a connection couldn't be taken”: one came and is lost. Try again.
+  - No “listening on”: RoamRun hasn't begun to wait (macOS may be asking about the Keychain), or
+    the lines are gone. The log is kept until RoamRun quits, its newest 500 lines.
+
+  At most 40 connections are logged in one try. Copy Log copies everything logged for the device:
+  remove device identifiers, names and network addresses before you post it.
 - **Tailscale on iOS has been seen to stop passing traffic** after sleep or a network change while
   it still looks connected ("MagicSock function ReceiveIPv4 is not running"). Turn the VPN off and
   on.

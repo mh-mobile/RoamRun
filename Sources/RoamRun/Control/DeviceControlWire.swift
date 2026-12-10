@@ -65,6 +65,8 @@ enum DeviceControlWire {
         var state: String?
         var code: String?
         var reason: String?
+        /// For "pair-status": what came to the pairing's listener so far, a line each; an older app sends none.
+        var notes: [String]?
         /// For "install": its id. For "launch": the process started. For "install" and "install_status": what to tell;
         /// for "look", why it is the device's PNG, where it is.
         var install: String?

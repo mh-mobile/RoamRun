@@ -115,7 +115,7 @@ introduced; you can run the commands, they do the rest.
   on standard output, hand that line to `roamrun devices add` on the far Mac (it
   saves it there if it says "By hand"). Exit 2: the command itself was wrong.
   **Both wait for a person**: the far Mac up to 17 minutes, the introducing Mac up
-  to 15. Run them in the background or with a timeout that long; a command you cut
+  to 17 too (10 for the far Mac, then the device's 5, or 7 for a Vision Pro or Apple TV). Run them in the background or with a timeout that long; a command you cut
   short and start again makes a new offer the user's code no longer fits.
 - With no Mac near the device, the device may introduce the far Mac itself, from
   the RoamRun Introducer app on it (built from the repository's `iOS/` folder): on
@@ -153,7 +153,8 @@ introduced; you can run the commands, they do the rest.
   Apple TV (from a bridge before), and else waits as for an iPhone, saying what to do if it is one.
 - For an iPhone or iPad the user picks the entry on the device and types the code Device Hub shows on the
   far Mac. **Never pass a code on, in either direction**: the user reads it there.
-- `pair introduce` ends by itself (five minutes at most) and, when a pairing was
+- `pair introduce` given an offer ends by itself (five minutes at most; with `--host` and no offer
+  it first waits for the far Mac, as above) and, when a pairing was
   tried, prints the device as a line on standard output (exit 0). It never says the
   pairing was made: it can't know. Exit 1 means no pairing was tried and prints no
   line (time ran out, stopped, the far Mac wasn't waiting any more, "Tailscale
@@ -236,7 +237,7 @@ Or in one command from the project folder (checks readiness, lock state and
 signing, and says what to do):
 
 ```sh
-roamrun run iPhone [--scheme S] [--logs]   # --scheme: only if several; --logs: stream output
+roamrun run iPhone [--scheme S] [--logs]   # --scheme: if several, or if it builds several apps none named as it; --logs: stream output
 ```
 
 Only build projects the user trusts: their build scripts run on this Mac.
@@ -339,7 +340,9 @@ name>` when the device has another name on this Mac's tailnet): say which, don't
 loop. "…that goes on" or "isn't known": what was being kept may yet be — ask
 with `--attempt`, don't start again before that. A wrong code doesn't end this
 command: it says the pairing wasn't made and goes on waiting, up to five times,
-for the user to run `pair introduce` again on the other Mac — leave it running. An end
+for the user to run `pair introduce` again on the other Mac — leave it running. `Pairing:`
+lines on stderr are the connections that came: the first, with 0 bytes read, is the other Mac
+trying the port, not the device (the Introducer app makes none). They hold addresses: don't post them. An end
 that didn't reach the other Mac is asked about here with
 `roamrun pair control --attempt <id>` (the id both commands print) or `--last`.
 

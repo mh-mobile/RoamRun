@@ -89,6 +89,20 @@ enum Entry {
 }
 
 extension Bundle {
+    /// The app that runs. Through the `roamrun` link, Bundle.main isn't it.
+    static var app: Bundle {
+        app(of: Bundle.main.executableURL) ?? .main
+    }
+
+    static func app(of executable: URL?) -> Bundle? {
+        let app = executable?
+            .resolvingSymlinksInPath()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return app.flatMap(Bundle.init(url:))
+    }
+
     /// The marketing version, as in the release notes and `roamrun --version`.
     var versionText: String {
         infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"

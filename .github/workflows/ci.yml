@@ -164,6 +164,7 @@ jobs:
           codesign --verify --strict RoamRun.app
           plutil -extract CFBundleVersion raw Info.plist | grep -Eq '^[0-9]+$'
           RoamRun.app/Contents/MacOS/RoamRun --help | grep -q 'look <name>'
+          python3 scripts/mcp-version-check.py RoamRun.app
           RoamRun.app/Contents/MacOS/RoamRun init --print | head -2 | grep -qx 'name: roamrun'   # init/--uninstall rely on this header
       - name: No warnings in the app, the tests or the SNAPSHOT variant (Swift 6 mode, data races are errors)
         run: |

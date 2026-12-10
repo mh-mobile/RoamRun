@@ -119,13 +119,20 @@ public final class DevicePairing: @unchecked Sendable {
     }
 
     /// Waits for a device to pair and gives the pairing back; nothing is written anywhere.
-    /// `code` gets the six digits to show, on another thread, while this waits.
-    public func accept(code: @escaping @Sendable (String) -> Void) throws -> Paired {
-        let box = Unmanaged.passRetained(Code(show: code))
+    /// `code` gets the six digits to show, and `note` lines for a log (they hold addresses), on
+    /// another thread, while this waits.
+    public func accept(
+        note: @escaping @Sendable (String) -> Void,
+        code: @escaping @Sendable (String) -> Void
+    ) throws -> Paired {
+        let box = Unmanaged.passRetained(Told(code: code, note: note))
         defer { box.release() }
         guard let json = rr_pairing_accept(pairing, { digits, context in
             guard let digits, let context else { return }
-            Unmanaged<Code>.fromOpaque(context).takeUnretainedValue().show(String(cString: digits))
+            Unmanaged<Told>.fromOpaque(context).takeUnretainedValue().code(String(cString: digits))
+        }, { line, context in
+            guard let line, let context else { return }
+            Unmanaged<Told>.fromOpaque(context).takeUnretainedValue().note(String(cString: line))
         }, box.toOpaque()) else { throw DeviceSession.Failure.message("no answer") }
         defer { rr_string_free(json) }
         guard let object = try? JSONSerialization.jsonObject(with: Data(String(cString: json).utf8)) as? [String: Any]
@@ -163,10 +170,12 @@ public final class DevicePairing: @unchecked Sendable {
         rr_pairing_cancel(pairing)
     }
 
-    private final class Code {
-        let show: @Sendable (String) -> Void
-        init(show: @escaping @Sendable (String) -> Void) {
-            self.show = show
+    private final class Told {
+        let code: @Sendable (String) -> Void
+        let note: @Sendable (String) -> Void
+        init(code: @escaping @Sendable (String) -> Void, note: @escaping @Sendable (String) -> Void) {
+            self.code = code
+            self.note = note
         }
     }
 

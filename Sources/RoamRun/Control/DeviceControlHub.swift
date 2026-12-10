@@ -94,7 +94,10 @@ extension ControlledDevice {
 /// What a device pairs with: `DevicePairing`, or a stand-in for it in tests.
 protocol PairingListener: AnyObject, Sendable {
     var name: String { get }
-    func accept(code: @escaping @Sendable (String) -> Void) throws -> DevicePairing.Paired
+    func accept(
+        note: @escaping @Sendable (String) -> Void,
+        code: @escaping @Sendable (String) -> Void
+    ) throws -> DevicePairing.Paired
     func cancel()
 }
 
@@ -554,7 +557,9 @@ final class DeviceControlHub: @unchecked Sendable {
                     listening.cancel()
                 }
                 step(.waiting(listening.name))
-                let paired = try listening.accept {
+                let paired = try listening.accept(note: { [onLog] in
+                    onLog?("device control: pairing: \($0)", device.id)
+                }) {
                     step(.code($0))
                 }
                 step(.checking)
@@ -629,6 +634,8 @@ final class DeviceControlHub: @unchecked Sendable {
                 guard kept else { throw DeviceSession.Failure.message(Self.pairingCancelled) }
                 step(.done(udid: udid, unreached: unreached))
             } catch {
+                // In the log too, after what came: without it a pairing that failed looks under way there.
+                onLog?("device control: pairing: not kept: \(error)", device.id)
                 step(.failed("\(error)"))
             }
         }
@@ -1065,14 +1072,16 @@ final class DeviceControlHub: @unchecked Sendable {
             DispatchQueue.global(qos: .utility).async { [self] in
                 var failure: String?
                 do { try session.connect() } catch { failure = "\(error)" }
-                lock.withLock {
-                    guard held[id]?.session === session else { return } // replaced meanwhile
+                let current = lock.withLock {
+                    guard held[id]?.session === session else { return false }
                     let failures = failure == nil ? 0 : (held[id]?.failures ?? 0) + 1
                     held[id]?.connecting = false
                     held[id]?.failures = failures
                     held[id]?.nextTry = failure == nil ? .distantPast : Date()
                         .addingTimeInterval(Self.retryDelay(afterFailures: failures))
+                    return true
                 }
+                guard current else { return } // replaced meanwhile: what it met isn't the device's now
                 if let failure {
                     onUnreached?(id, failure)
                 } else {

@@ -137,6 +137,15 @@ enum Proc {
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return root["result"] as? [String: Any]
     }
+
+    /// A device's field in `devicectl list devices`' result: from its `properties` (devicectl JSON version 5 and
+    /// later, from Xcode 27, which deprecates the rest), else, from an older devicectl, under the name it had before.
+    static func deviceField(_ device: [String: Any], _ group: String, _ key: String,
+                            before: (String, String)) -> String?
+    {
+        ((device["properties"] as? [String: Any])?[group] as? [String: Any])?[key] as? String
+            ?? (device[before.0] as? [String: Any])?[before.1] as? String
+    }
 }
 
 /// Feeds a long-running child's stdout to `onLine`, one complete line at a

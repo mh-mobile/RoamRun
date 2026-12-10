@@ -45,6 +45,8 @@ final class ControlIntroductions: @unchecked Sendable {
         var cancelled = false
         /// Its turn is given back: once, when it ends or has taken too long over keeping.
         var released = false
+        /// What came to the listener, for whoever runs the command here (the library says so many at most).
+        var notes: [String] = []
         /// What to tell whoever runs the command here: the device's name, or why not.
         var said: String?
     }
@@ -186,7 +188,11 @@ final class ControlIntroductions: @unchecked Sendable {
                 guard let listener = lock.withLock({
                     attempts[id]?.listener
                 }) else { throw DeviceSession.Failure.message("stopped") }
-                return try listener.accept { [self] code in
+                return try listener.accept(note: { [self] line in
+                    lock.withLock {
+                        attempts[id]?.notes.append(line)
+                    }
+                }) { [self] code in
                     lock.withLock {
                         attempts[id]?.code = code
                     }
@@ -252,6 +258,16 @@ final class ControlIntroductions: @unchecked Sendable {
     }
 
     private func status(_ id: UUID?) -> DeviceControlWire.Response {
+        var r = standing(id)
+        r.notes = lock.withLock {
+            id.flatMap {
+                attempts[$0]?.notes
+            }
+        }
+        return r
+    }
+
+    private func standing(_ id: UUID?) -> DeviceControlWire.Response {
         lock.withLock {
             guard let id, let a = attempts[id] else {
                 return .init(

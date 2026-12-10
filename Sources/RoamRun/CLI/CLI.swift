@@ -200,7 +200,8 @@ enum CLI {
     static var keepAlive: [AnyObject] = []
 
     nonisolated static func note(_ text: String) {
-        FileHandle.standardError.write(Data((text + "\n").utf8))
+        // Not FileHandle's write: that raises where nobody reads any more.
+        _ = write(Data((text + "\n").utf8), to: STDERR_FILENO)
     }
 
     /// What a command's earlier name is answered with; nil for any other word.
@@ -224,15 +225,7 @@ enum CLI {
                 exit(0)
             }
             if args[0] == "version" || args[0] == "--version" {
-                // Through the /usr/local/bin link, Bundle.main isn't the app: resolve it.
-                let app = Bundle.main
-                    .executableURL?
-                    .resolvingSymlinksInPath()
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                let info = app.flatMap(Bundle.init(url:))?.infoDictionary ?? Bundle.main.infoDictionary
-                let version = info?["CFBundleShortVersionString"] as? String ?? "dev"
+                let version = Bundle.app.versionText
                 let check: Bool
                 switch parse(args) {
                 case .success(let p): check = p.flags.contains("--check")
@@ -267,7 +260,7 @@ enum CLI {
             } else if store.unreadable {
                 FileHandle.standardError
                     .write(
-                        Data("roamrun: couldn't read \(ProfileStore.directory.path)/profiles.json — check its permissions\n"
+                        Data("roamrun: couldn't read \(ProfileStore.directory.path)/profiles.json in full, or keep a copy of it; nothing is written over it — check its permissions\n"
                             .utf8)
                     )
             }
@@ -287,6 +280,9 @@ enum CLI {
                 guard let p = find(name, in: profiles)
                 else { fail("no device named \(shellName(name)). " + names(profiles)) }
                 targets = [p]
+            }
+            if args[0] == "mcp" {
+                _ = DeviceMCP.version // now: the app may be updated while this serves
             }
             switch args[0] {
             case "devices":
@@ -679,25 +675,43 @@ enum CLI {
     /// `--help` anywhere, except as the value of `--arg` (`--arg -h` is for the app) and as the
     /// text to type or paste.
     nonisolated static func wantsHelp(_ args: [String]) -> Bool {
-        ["help", "--help", "-h"].contains(args[0])
+        let text = textIndex(args)
+        return ["help", "--help", "-h"].contains(args[0])
             || args.indices.dropFirst().contains {
                 ["--help", "-h"]
-                    .contains(args[$0]) && args[$0 - 1] != "--arg" && !(textCommands.contains(args[0]) && $0 == 2)
+                    .contains(args[$0]) && (args[$0 - 1] != "--arg" || $0 - 1 == text) && $0 != text
             }
     }
 
     /// Commands whose word after the device's name is text for the device, whatever it starts
-    /// with: `roamrun type iPhone -1`, `roamrun paste iPhone --help`.
+    /// with: `roamrun type iPhone -1`, `roamrun paste --look 7 iPhone --help`.
     nonisolated static let textCommands: Set<String> = ["type", "paste"]
+
+    /// Where that text is: right after the first word that isn't an option or an option's value.
+    nonisolated static func textIndex(_ args: [String]) -> Int? {
+        guard textCommands.contains(args[0]), let spec = specs[args[0]] else { return nil }
+        var i = 1
+        while i < args.count {
+            if spec.options.contains(args[i] + "=") {
+                i += 2
+            } else if args[i].hasPrefix("-") {
+                i += 1
+            } else {
+                return i + 1 < args.count ? i + 1 : nil
+            }
+        }
+        return nil
+    }
 
     /// Too few words is left to each command (its message lists the saved devices).
     nonisolated static func parse(_ args: [String]) -> Result<Parsed, ArgumentError> {
         guard let spec = specs[args[0]] else { return .success(Parsed()) }
         var p = Parsed()
+        let text = textIndex(args)
         var i = 1
         while i < args.count {
             let a = args[i]
-            if textCommands.contains(args[0]), i == 2, p.words.count == 1 {
+            if i == text {
                 p.words.append(a)
                 i += 1
                 continue
@@ -770,7 +784,7 @@ enum CLI {
 
     /// A runtime failure (exit 1). `fail` is for usage errors (exit 2).
     static func stop(_ why: String) -> Never {
-        FileHandle.standardError.write(Data("roamrun: \(why)\n".utf8))
+        note("roamrun: \(why)")
         exit(1)
     }
 
@@ -1115,7 +1129,7 @@ enum CLI {
     }
 
     static func fail(_ message: String) -> Never {
-        FileHandle.standardError.write(Data("roamrun: \(message)\n".utf8))
+        note("roamrun: \(message)")
         exit(2)
     }
 }
