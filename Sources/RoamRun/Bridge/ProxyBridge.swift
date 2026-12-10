@@ -229,7 +229,8 @@ final class ProxyBridge: ObservableObject {
         stuckRenewals = 0
         unrecognizedSince = nil
         otherDeviceSince = nil
-        nameTaken = false
+        registeredAs = nil
+        saidTaken = false
         lastTunnelPort = nil
         activatedAt = .distantFuture
         if policy.clearsScanPause {
@@ -383,8 +384,9 @@ final class ProxyBridge: ObservableObject {
                 self?.helperDied(what, gen: gen)
             }
         }
+        // On the main queue already (DNSServiceProxy): taken at once, as the lines it lets through are.
         dnsProxy.onRegistered = { [weak self] got in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.recordRegistered(got, gen: gen)
             }
         }
@@ -821,8 +823,13 @@ final class ProxyBridge: ObservableObject {
             return
         }
         unrecognizedSince = nil // recognized after all
-        if nameTaken, self.udid == nil {
-            log("not learning UDID \(udid) from our record's name: another record has it here")
+        // Not before dns-sd says the name is ours: until then, what is reported for it can be another record's.
+        if self.udid == nil, registeredAs != profile.instanceName {
+            log(
+                registeredAs == nil
+                    ? "not learning UDID \(udid) yet: dns-sd hasn't said our record is registered under its name"
+                    : "not learning UDID \(udid) from our record's name: another record has it here"
+            )
             return
         }
         // Learned once; a different one later is suspicious (spoofed log line) — don't save it.
@@ -1056,6 +1063,10 @@ final class ProxyBridge: ObservableObject {
         if env.localNetworkDenied() {
             detail = detail.isEmpty ? LocalNetwork.advice : detail + " — " + LocalNetwork.advice
         }
+        if nameTaken, let got = registeredAs {
+            let mine = "Bonjour name taken on this network (another Mac bridging it here?): ours is \(got)"
+            detail = detail.isEmpty ? mine : detail + " — " + mine
+        }
         if pingsNotRun >= 2, s == .error {
             let mine = "Tailscale on this Mac couldn't be asked (\(pingNotRunWhy))"
             detail = detail.isEmpty ? mine : detail + " — " + mine
@@ -1174,7 +1185,7 @@ final class ProxyBridge: ObservableObject {
             {
                 lastHeldRenewal = env.now()
                 log("no control channel for 60s — re-announcing Bonjour record")
-                dnsProxy.renew()
+                renewRecord()
             }
             return
         case .waiting where tunnelCarriesTraffic:
@@ -1195,7 +1206,7 @@ final class ProxyBridge: ObservableObject {
             Task {
                 guard await env.checkTCP(ip, port), gen == generation, pausedOnCellular else { return }
                 log("its RemotePairing port answers again — re-announcing Bonjour record")
-                dnsProxy.renew()
+                renewRecord()
             }
             return
         }
@@ -1233,7 +1244,7 @@ final class ProxyBridge: ObservableObject {
                 guard moved, gen == generation, state.isActive, !phoneConnected, !tunnelCarriesTraffic
                 else {
                     if gen == generation, state.isActive, !phoneConnected {
-                        dnsProxy.renew()
+                        renewRecord()
                     } // asleep: keep nudging
                     return
                 }
@@ -1252,7 +1263,7 @@ final class ProxyBridge: ObservableObject {
             return
         }
         log("no control channel for 60s — re-announcing Bonjour record")
-        dnsProxy.renew()
+        renewRecord()
     }
 
     /// After the Mac wakes, relayed connections may be dead while still looking open:
@@ -1262,7 +1273,7 @@ final class ProxyBridge: ObservableObject {
         guard state.isActive, !pausedOnCellular else { return }
         log("Mac woke — re-announcing Bonjour record")
         lastRenewal = env.now()
-        dnsProxy.renew()
+        renewRecord()
     }
 
     /// The iPhone came back to this Mac's LAN while bridged: withdraw the fake
@@ -1463,17 +1474,31 @@ final class ProxyBridge: ObservableObject {
     /// But what remotepairingd reports for the name may be the other record's: no UDID is learned from it
     /// until a renew gets the name back.
     private func recordRegistered(_ got: String, gen: Int) {
-        let taken = got != profile.instanceName
-        guard gen == generation, taken != nameTaken else { return }
-        nameTaken = taken
+        guard gen == generation else { return }
+        registeredAs = got
+        guard nameTaken != saidTaken else { return }
+        saidTaken = nameTaken
         log(
-            taken
+            nameTaken
                 ? "Bonjour name \(profile.instanceName) is taken on this network (another Mac bridging \(profile.displayName) here?) — ours was registered as \(got)"
                 : "Bonjour name \(profile.instanceName) is ours again"
         )
+        publishStatus()
     }
 
-    private var nameTaken = false
+    /// What dns-sd last said our record was registered as; nil from a start or renew until it says.
+    private var registeredAs: String?
+    private var saidTaken = false
+    private var nameTaken: Bool {
+        registeredAs.map {
+            $0 != profile.instanceName
+        } ?? false
+    }
+
+    private func renewRecord() {
+        registeredAs = nil
+        dnsProxy.renew()
+    }
 
     /// Without `log stream` no tunnel port is ever found; without `dns-sd` the
     /// record is gone. Either way the bridge only looks alive: fail it, and the
@@ -1517,7 +1542,8 @@ final class ProxyBridge: ObservableObject {
     /// remotepairingd saw our record but found no pairing for it. Waiting
     /// won't help; say what will.
     private func onUnrecognized(_ instance: String) {
-        guard instance == profile.instanceName, state.isActive else { return }
+        // While the name is taken, what is reported for it is the other record's.
+        guard instance == profile.instanceName, state.isActive, !nameTaken else { return }
         // Once can be a hiccup (e.g. right after remotepairingd restarts); act on a second
         // sighting — a later one, not the same announcement logged twice.
         if let first = unrecognizedSince, env.now().timeIntervalSince(first) < 20 {
@@ -1541,7 +1567,7 @@ final class ProxyBridge: ObservableObject {
     /// Our record resolved to another device than the one saved. Its UDID is never taken; a
     /// second sighting is believed, as for "identity nil", and said — or this sits at Connecting.
     private func onOtherDevice() {
-        guard state.isActive else { return }
+        guard state.isActive, !nameTaken else { return }
         if let first = otherDeviceSince, env.now().timeIntervalSince(first) < 20 {
             return
         }

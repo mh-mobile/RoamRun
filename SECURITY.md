@@ -408,8 +408,10 @@ bounded.
   refused, and a bridge that sees one twice stops and says so — which also means
   such a record can stop a bridge, as one that isn't recognised already could).
   A record of that name already on the network when the bridge announces its own
-  makes mDNS rename RoamRun's, and then no UDID is learned from the name; the log
-  says so.
+  makes mDNS rename RoamRun's: the bridge then learns no UDID from the name (nor
+  before `dns-sd` says which name it got), and its status says the name is taken.
+  The Add sheet still fills a missing UDID from the last 15 minutes of the log by
+  that name, without this check.
   Profiles whose UDID was already known when they were added, which is
   the usual case, aren't affected. Check the UDID in `roamrun devices` if it
   matters.
