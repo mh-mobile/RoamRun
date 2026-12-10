@@ -118,9 +118,8 @@ private final class Served: @unchecked Sendable {
         }
     }
 
-    deinit {
-        close(listener)
-    }
+    // The listener isn't closed: its thread, back at accept() after an answer, would take what comes to
+    // the next socket given its number — another Served's — and answer it as this one.
 
     /// A connection, with `request` sent on it.
     func open(_ request: String, body: Data = Data()) -> Int32 {
