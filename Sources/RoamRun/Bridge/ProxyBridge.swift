@@ -993,7 +993,7 @@ final class ProxyBridge: ObservableObject {
         }
         switch link {
         case .cellular, .paused: memory.onCellular = true
-        case .wifi: memory.onCellular = false
+        case .wifi: memory.clearScanPause() // proved on Wi‑Fi: a scan may find it again
         case .waiting: break
         }
         // The device is here now: what resolutions spent while it slept is given back.
@@ -1124,12 +1124,16 @@ final class ProxyBridge: ObservableObject {
         guard step("Looking for \(profile.displayName)'s RemotePairing port", gen: gen) else { return (p, false) }
         let port: UInt16
         switch await env.findRemotePairingPort(ip) {
-        case .found(let found): port = found
+        case .found(let found):
+            port = found
+            memory.clearScanPause()
         case .notFound:
-            log("no port on \(ip) answered as RemotePairing")
-            if gen == generation {
-                memory.pauseScans(of: endpoint, until: env.now() + 600)
-            }
+            // Up on Tailscale with no RemotePairing port at all: how a device on cellular looks.
+            guard gen == generation else { return (p, false) }
+            let wait = memory.scanFoundNothing(on: endpoint, now: env.now())
+            log(
+                "no port on \(ip) answered as RemotePairing — not scanning there again for \(Int(wait / 60)) minutes (Start or Find RemotePairing Port scans now)"
+            )
             return (p, false)
         case .timedOut:
             // A rescan starts over and would stall at the same place: same pause.
@@ -1605,7 +1609,7 @@ final class ProxyBridge: ObservableObject {
         default: break
         }
         if case .local = s {
-            memory.onCellular = false
+            memory.clearScanPause()
         } // proved on this Mac's Wi‑Fi
         unreachable = false
         if case .error(let why) = s, memory.block != .none {

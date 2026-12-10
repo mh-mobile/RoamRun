@@ -345,10 +345,12 @@ final class AppCoordinator: ObservableObject {
         let written = store.written
         guard written != listWritten else { return }
         let disk = store.load()
-        // Read again next time: making it readable leaves its date. Read in part, it isn't what the next save
-        // starts from: a device left out would be written back as this app last had it.
-        guard !store.unreadable, store.keptUnreadable == nil else { return }
+        // Read again next time: making it readable, or its folder writable for the copy, leaves its date.
+        guard !store.unreadable else { return }
         listWritten = written
+        // Read in part, it isn't what the next save starts from: a device left out would be written back as this
+        // app last had it. Not read again until it is written again: mending it changes its date.
+        guard store.keptUnreadable == nil else { return }
         let taken = Self.takenIn(disk: disk, saved: savedProfiles, mine: profiles)
         savedProfiles = taken.base
         guard !taken.new.isEmpty || !taken.changed.isEmpty else { return }
@@ -1393,7 +1395,7 @@ final class AppCoordinator: ObservableObject {
         misses: Int = 0,
         now: Date = Date()
     ) -> Bool {
-        let wait = min(600 * pow(4, Double(min(max(misses, 0), 4))), 86400)
+        let wait = DeviceMemory.scanWait(afterMisses: misses)
         return !bridgeAtWork && why.hasPrefix("RemotePairing port: Connection refused")
             && (lastScan.map {
                 now.timeIntervalSince($0) >= wait
