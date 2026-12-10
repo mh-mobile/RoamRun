@@ -400,15 +400,31 @@ func linkFollowsTheTable(_ row: Int) {
     #expect(rig.world.scans == 1 && !rig.bridge.memory.onCellular)
 }
 
+/// Fruitless scans in a row on one endpoint wait longer each time, up to an hour; another endpoint
+/// (a new Tailscale address) starts again at 10 minutes. Device control's own searches wait up to a day.
+@MainActor @Test func theScanWaitGrowsOnOneEndpointOnly() {
+    let m = DeviceMemory()
+    let now = Date(timeIntervalSince1970: 0)
+    #expect(m.scanFoundNothing(on: "a:1", now: now) == 600)
+    #expect(m.scanFoundNothing(on: "a:1", now: now) == 2400)
+    #expect(m.scanFoundNothing(on: "a:1", now: now) == 3600)
+    #expect(m.scanFoundNothing(on: "a:1", now: now) == 3600)
+    #expect(m.scanFoundNothing(on: "b:1", now: now) == 600)
+    #expect(DeviceMemory.scanWait(afterMisses: 9) == 86400)
+}
+
 /// "Last seen on cellular" ends where Wi‑Fi is proved: standing aside on this Mac's Wi‑Fi,
 /// and with another device's memory (2b review).
 @MainActor @Test func standingAsideOrAnotherDeviceForgetsCellular() async {
     let rig = Rig()
     defer { rig.done() }
     rig.bridge.memory.onCellular = true
+    let endpoint = "\(rig.bridge.profile.providerIP):\(rig.bridge.profile.remotePairingPort)"
+    rig.bridge.memory.scanFoundNothing(on: endpoint, now: rig.world.now)
     rig.world.onLAN = true
     await rig.bridge.start(.retry)
     #expect(rig.bridge.status == .local && !rig.bridge.memory.onCellular)
+    #expect(!rig.bridge.memory.scansPaused(of: endpoint, now: rig.world.now)) // its port may move meanwhile
     let m = DeviceMemory()
     m.adopt("00008130-000D00000000D004")
     m.onCellular = true
@@ -827,9 +843,10 @@ func startOutcomes(_ c: StartCase) async {
     }
 }
 
-/// A scan that found nothing, or ran out of time, isn't repeated for 10 minutes by an
-/// automatic start; Start (and Find RemotePairing Port) scans regardless (2a: F3/R5). The
-/// pause lives with the device's memory: a new device (removed and added again) scans at once.
+/// A scan that ran out of time isn't repeated for 10 minutes by an automatic start; one that
+/// found nothing neither, and four times as long after each such scan in a row up to an hour, until the device
+/// is back on Wi‑Fi. Start (and Find RemotePairing Port) scans regardless (2a: F3/R5). The pause
+/// lives with the device's memory: a new device (removed and added again) scans at once.
 @MainActor @Test(arguments: [ReachabilityProbe.PortScan.notFound, .timedOut])
 func aFruitlessScanIsNotRepeatedForTenMinutesOnThisBridge(_ result: ReachabilityProbe.PortScan) async {
     let rig = Rig()
@@ -847,6 +864,22 @@ func aFruitlessScanIsNotRepeatedForTenMinutesOnThisBridge(_ result: Reachability
     rig.world.now += 601
     await rig.bridge.start(.retry)
     #expect(rig.world.scans == 3)
+    // Up with no port anywhere again looks like cellular: 40 minutes now. A scan cut short says
+    // nothing of that, and runs again after 10.
+    rig.world.now += 601
+    await rig.bridge.start(.retry)
+    #expect(rig.world.scans == (result == .notFound ? 3 : 4))
+    rig.world.now += 1800
+    await rig.bridge.start(.retry)
+    #expect(rig.world.scans == (result == .notFound ? 4 : 5))
+    rig.world.answering = [rig.bridge.profile.providerIP] // back on Wi‑Fi at its port
+    await rig.bridge.start(.retry)
+    #expect(rig.bridge.status == .waiting)
+    rig.bridge.setLinkForTests(.wifi) // proved there: scans may run again
+    #expect(!rig.bridge.memory.scansPaused(
+        of: "\(rig.bridge.profile.providerIP):\(rig.bridge.profile.remotePairingPort)",
+        now: rig.world.now
+    ))
 
     let fresh = Rig()
     defer { fresh.done() }

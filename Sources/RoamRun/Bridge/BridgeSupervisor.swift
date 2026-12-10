@@ -40,7 +40,7 @@ struct StartPolicy: Equatable {
     var mayTakeFromCLI: Bool
     /// The retry blocks it lifts. A block it leaves in place stops the start.
     var clears: Set<RetryBlock>
-    /// Scans for the RemotePairing port within 10 minutes of a scan that found nothing.
+    /// Scans for the RemotePairing port while a scan that found nothing pauses them.
     var clearsScanPause: Bool
     /// Stops a running bridge first: its relays are bound to the old address.
     var restarts: Bool
@@ -236,8 +236,7 @@ final class DeviceMemory {
             homeAdvert = nil
             lastFullCheck = .distantPast
             block = .none
-            scanPause = nil
-            onCellular = false
+            clearScanPause()
             resetBackoff()
         }
         self.udid = udid
@@ -269,12 +268,36 @@ final class DeviceMemory {
         scanPause = (endpoint, until)
     }
 
+    /// Scans in a row that found nothing.
+    private var scanMisses = 0
+
+    /// 10 minutes after a search that found nothing, four times as long after each one in a row, up to a day:
+    /// a device on cellular answers no port, and each search spends its data.
+    nonisolated static func scanWait(afterMisses misses: Int) -> TimeInterval {
+        min(600 * pow(4, Double(min(max(misses, 0), 4))), 86400)
+    }
+
+    /// A scan of `endpoint` found nothing: none there again for `scanWait`, but an hour at most (a device that
+    /// restarted away has another port, and a Wi‑Fi other than this Mac's looks like cellular from here),
+    /// counted afresh on another endpoint. Returns that wait.
+    @discardableResult
+    func scanFoundNothing(on endpoint: String, now: Date) -> TimeInterval {
+        if scanPause?.endpoint != endpoint {
+            scanMisses = 0
+        }
+        let wait = min(Self.scanWait(afterMisses: scanMisses), 3600)
+        scanMisses += 1
+        pauseScans(of: endpoint, until: now + wait)
+        return wait
+    }
+
     /// Last seen on cellular (tunnel only, or paused), not yet back on Wi‑Fi: a scan there finds
     /// nothing and costs data, so starts don't scan until it is back or a person asks.
     var onCellular = false
 
     func clearScanPause() {
         scanPause = nil
+        scanMisses = 0
         onCellular = false
     }
 
