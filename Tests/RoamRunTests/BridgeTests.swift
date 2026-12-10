@@ -400,13 +400,15 @@ func linkFollowsTheTable(_ row: Int) {
     #expect(rig.world.scans == 1 && !rig.bridge.memory.onCellular)
 }
 
-/// Fruitless scans in a row on one endpoint wait longer each time; another endpoint (a new
-/// Tailscale address) starts again at 10 minutes.
+/// Fruitless scans in a row on one endpoint wait longer each time, up to an hour; another endpoint
+/// (a new Tailscale address) starts again at 10 minutes. Device control's own searches wait up to a day.
 @MainActor @Test func theScanWaitGrowsOnOneEndpointOnly() {
     let m = DeviceMemory()
     let now = Date(timeIntervalSince1970: 0)
     #expect(m.scanFoundNothing(on: "a:1", now: now) == 600)
     #expect(m.scanFoundNothing(on: "a:1", now: now) == 2400)
+    #expect(m.scanFoundNothing(on: "a:1", now: now) == 3600)
+    #expect(m.scanFoundNothing(on: "a:1", now: now) == 3600)
     #expect(m.scanFoundNothing(on: "b:1", now: now) == 600)
     #expect(DeviceMemory.scanWait(afterMisses: 9) == 86400)
 }
@@ -842,7 +844,7 @@ func startOutcomes(_ c: StartCase) async {
 }
 
 /// A scan that ran out of time isn't repeated for 10 minutes by an automatic start; one that
-/// found nothing neither, and four times as long after each such scan in a row, until the device
+/// found nothing neither, and four times as long after each such scan in a row up to an hour, until the device
 /// is back on Wi‑Fi. Start (and Find RemotePairing Port) scans regardless (2a: F3/R5). The pause
 /// lives with the device's memory: a new device (removed and added again) scans at once.
 @MainActor @Test(arguments: [ReachabilityProbe.PortScan.notFound, .timedOut])

@@ -277,14 +277,15 @@ final class DeviceMemory {
         min(600 * pow(4, Double(min(max(misses, 0), 4))), 86400)
     }
 
-    /// A scan of `endpoint` found nothing: none there again for `scanWait`, counted afresh on another
-    /// endpoint. Returns that wait.
+    /// A scan of `endpoint` found nothing: none there again for `scanWait`, but an hour at most (a device that
+    /// restarted away has another port, and a Wi‑Fi other than this Mac's looks like cellular from here),
+    /// counted afresh on another endpoint. Returns that wait.
     @discardableResult
     func scanFoundNothing(on endpoint: String, now: Date) -> TimeInterval {
         if scanPause?.endpoint != endpoint {
             scanMisses = 0
         }
-        let wait = Self.scanWait(afterMisses: scanMisses)
+        let wait = min(Self.scanWait(afterMisses: scanMisses), 3600)
         scanMisses += 1
         pauseScans(of: endpoint, until: now + wait)
         return wait
