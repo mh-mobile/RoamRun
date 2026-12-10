@@ -371,6 +371,17 @@ impl Uploads {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => folder_made(&self.folder).and_then(|()| options.open(&path)),
             opened => opened,
         }.map_err(|_| 507u16)?;
+        // Still this run's folder: not one another user made under its name once a cleaner removed it, where they
+        // could swap the file before it is installed.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mine = file.metadata().map(|m| m.uid()).ok();
+            if !std::fs::symlink_metadata(&self.folder).is_ok_and(|f| f.is_dir() && Some(f.uid()) == mine) {
+                let _ = std::fs::remove_file(&path);
+                return Err(507);
+            }
+        }
         // Removed with its file, however this ends.
         let mut upload = Upload { id, owner: owner.to_string(), sha256: String::new(), path };
         let mut into = Hashed { file, hash: <sha2::Sha256 as sha2::Digest>::new(), came };
@@ -1194,6 +1205,26 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&uploads.folder).unwrap().permissions()) & 0o777, 0o700);
         uploads.end();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_upload_folder_put_back_as_a_link_isnt_written_through() {
+        let uploads = Uploads::new(1 << 20).unwrap();
+        let request = Request { method: "PUT".into(), path: "/upload".into(), headers: vec![("content-length".into(), "2".into())] };
+        let receive = || {
+            let _coming = uploads.coming().unwrap();
+            uploads.receive(&mut &b"PK"[..], &request, "n1", &AtomicU64::new(0))
+        };
+        // Removed, and its name made a link to another folder (another user's own would be refused by its owner).
+        std::fs::remove_dir_all(&uploads.folder).unwrap();
+        let elsewhere = uploads.folder.with_extension("elsewhere");
+        folder_made(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &uploads.folder).unwrap();
+        assert_eq!(receive(), Err(507));
+        assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+        std::fs::remove_file(&uploads.folder).unwrap();
+        std::fs::remove_dir(&elsewhere).unwrap();
     }
 
     fn files(uploads: &Uploads) -> Vec<PathBuf> {

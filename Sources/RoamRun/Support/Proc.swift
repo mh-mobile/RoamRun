@@ -138,8 +138,8 @@ enum Proc {
         return root["result"] as? [String: Any]
     }
 
-    /// A device's field in `devicectl list devices`' result: from its `properties` (CoreDevice 699, Xcode 27.3, which
-    /// deprecates the rest), else, from an older devicectl, under the name it had before.
+    /// A device's field in `devicectl list devices`' result: from its `properties` (devicectl JSON version 5 and
+    /// later, from Xcode 27, which deprecates the rest), else, from an older devicectl, under the name it had before.
     static func deviceField(_ device: [String: Any], _ group: String, _ key: String,
                             before: (String, String)) -> String?
     {

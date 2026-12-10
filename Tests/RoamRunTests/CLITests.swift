@@ -569,6 +569,15 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     CLI.removeReserved(path, fd)
     #expect(FileManager.default
         .fileExists(atPath: other) && (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil)
+    // Moved elsewhere once the pairing was written: it is left with nothing in it.
+    try FileManager.default.removeItem(atPath: path)
+    let written = try CLI.reserve(path)
+    defer { close(written) }
+    #expect(CLI.write(Data("key".utf8), to: written))
+    let moved = dir.appendingPathComponent("moved.json").path
+    try FileManager.default.moveItem(atPath: path, toPath: moved)
+    CLI.removeReserved(path, written)
+    #expect(try String(contentsOfFile: moved, encoding: .utf8).isEmpty)
 }
 
 /// A pairing travels under the UDID of the device it was made with, not one saved earlier for
