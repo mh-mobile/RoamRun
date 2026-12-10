@@ -573,8 +573,8 @@ typing.addEventListener("beforeinput", (e) => {
   replacing = [typing.selectionStart, typing.selectionEnd];
   deleting = deletes(e);
 });
-// A deletion, not the end of a composition (Safari's deleteCompositionText) or one given up.
-const deletes = (e) => e.inputType.startsWith("delete") && e.inputType !== "deleteCompositionText";
+// A deletion backwards, not the end of a composition (Safari's deleteCompositionText) or one given up.
+const deletes = (e) => e.inputType.startsWith("delete") && !e.inputType.endsWith("Forward") && e.inputType !== "deleteCompositionText";
 function took() {
   if (composing) return;
   const value = typing.value, [start, end] = replacing;

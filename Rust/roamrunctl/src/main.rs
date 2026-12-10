@@ -149,7 +149,7 @@ enum Command {
         /// Serve roamrunctl's MCP tools on POST /mcp too, on this device through this connection: an agent's look then takes the picture from this stream instead of starting another (which stops this one's). Callers as for the page, with the token as a bearer
         #[arg(long, requires = "token_file")]
         mcp: bool,
-        /// The page over HTTPS too, at this port of this machine's Tailscale name (https://<name>:<port>/), by `tailscale serve` in front of view on localhost: a secure page to any browser on the tailnet, an app's own included. Taken off `tailscale serve` at Ctrl-C; callers need an allowed login and the token (tagged callers use direct HTTP)
+        /// The page over HTTPS too, at this port of this machine's Tailscale name (https://<name>:<port>/), by `tailscale serve` in front of view on localhost: a secure page to any browser on the tailnet, an app's own included. Taken off `tailscale serve` at Ctrl-C, unless its setting there changed meanwhile; callers need an allowed login and the token (tagged callers use direct HTTP)
         #[arg(long, value_name = "PORT", requires = "token_file")]
         https: Option<u16>,
     },

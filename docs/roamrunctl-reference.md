@@ -491,6 +491,8 @@ connection goes, start view again. Sound comes only from a Mac.
   included (T3 Code's gave it `VideoDecoder` there). A port `tailscale serve` already serves is
   refused. Where `tailscale serve` doesn't serve the port (HTTPS not turned on for the tailnet, say)
   or doesn't answer within 20 s, view stops with what it printed (and takes off a port it did serve).
+  If another path was added to the port while view was starting, view stops and leaves the port as it is
+  (`tailscale serve status` shows it).
   The rest of `tailscale serve` is left as it is; at Ctrl-C that port alone is taken
   off it (a view that is killed leaves it: `tailscale serve --https=<port> off`), unless anything was
   set at that port meanwhile (another path, another app, Funnel): then it is left, and Ctrl-C says so.
@@ -556,7 +558,8 @@ connection goes, start view again. Sound comes only from a Mac.
 - Frame acknowledgements and receiver reports (every 50 ms) go back to the device, as idevice's
   `build_frame_ack` and `build_rctl` document them; `ROAMRUNCTL_VIEW_FEEDBACK=off` sends neither,
   to compare.
-- From the page: a click is a tap, a drag a swipe (50 to 5000 ms), and a press held still for
+- From the page (with a mouse or a pen, only the main button without Control acts: a right click, a
+  Control-click or a pen's side button sends nothing): a click is a tap, a drag a swipe (50 to 5000 ms), and a press held still for
   0.5 s or more a long press (a swipe that doesn't move, as long as it was held); two fingers pinch
   (how much closer or further apart they end, and how far they turn, about where they began), sent
   as the first lifts; three or more send nothing. A key is typed (what a US keyboard types, Return
@@ -735,7 +738,7 @@ advertisement before exiting (observed on macOS; on Windows for Ctrl-C and closi
   the using machine on TCP 41830 and its dynamic pairing port. If `pair introduce` reports
   that the device's own advertisement was not seen, it may never have been paired before:
   complete a local pairing first.
-- **`pair control --to` or `--with` waits and no code comes:** after 0.14.0 both say on stderr, as
+- **`pair control --to` or `--with` waits and no code comes:** from 0.15.0 both say on stderr, as
   `Pairing:` lines, what comes to the pairing's port: “a connection from”, why it ended before a
   code was shown, and “turned away” for one that isn't from the address awaited. At most 40 of
   each are said.

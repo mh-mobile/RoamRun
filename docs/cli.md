@@ -43,7 +43,7 @@ What each command does, more exactly:
   Xcode it may create provisioning profiles. `--scheme` is needed only when there are several;
   `--workspace`, `--project` and `--configuration` (default `Debug`) are also taken. A scheme that
   builds more than one app runs the one whose target has the scheme's name; without one such target
-  (none, or one in each of several projects), `run` stops after the build and names the apps.
+  (none, or one in each of several projects), `run` stops after the build and says why (exit 1).
 - `run` and `logs` take launch options: `--arg A` (repeatable), `--env NAME=value` (repeatable)
   and `--url myapp://settings`. `logs` relaunches the app, because `devicectl` cannot attach a
   console to one that is already running.
@@ -115,6 +115,6 @@ run `roamrun init` again; `roamrun status` and `roamrun doctor` say so when a sk
 put there with `--output-dir`, run the same command again. If another tool manages your skills, pin it to your RoamRun's release, for
 example `gh skill install mh-mobile/RoamRun roamrun --pin "v$(roamrun --version | cut -d" " -f2)"`.
 
-The skill covers connecting the device (`roamrun up -d`, then `roamrun status --wait 60 --json`
+The skill covers connecting the device (`roamrun up <name> -d`, then `roamrun status <name> --wait 60 --json`
 for the UDID), screenshots, and what only a person can do, such as unlocking the device. Exit codes
 are 0 for ready, 1 for not ready or failed, and 2 for a usage error.
