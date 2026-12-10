@@ -1393,7 +1393,7 @@ final class AppCoordinator: ObservableObject {
         misses: Int = 0,
         now: Date = Date()
     ) -> Bool {
-        let wait = min(600 * pow(4, Double(min(max(misses, 0), 4))), 86400)
+        let wait = DeviceMemory.scanWait(afterMisses: misses)
         return !bridgeAtWork && why.hasPrefix("RemotePairing port: Connection refused")
             && (lastScan.map {
                 now.timeIntervalSince($0) >= wait

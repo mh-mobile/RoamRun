@@ -406,9 +406,12 @@ func linkFollowsTheTable(_ row: Int) {
     let rig = Rig()
     defer { rig.done() }
     rig.bridge.memory.onCellular = true
+    let endpoint = "\(rig.bridge.profile.providerIP):\(rig.bridge.profile.remotePairingPort)"
+    rig.bridge.memory.scanFoundNothing(on: endpoint, now: rig.world.now)
     rig.world.onLAN = true
     await rig.bridge.start(.retry)
     #expect(rig.bridge.status == .local && !rig.bridge.memory.onCellular)
+    #expect(!rig.bridge.memory.scansPaused(of: endpoint, now: rig.world.now)) // its port may move meanwhile
     let m = DeviceMemory()
     m.adopt("00008130-000D00000000D004")
     m.onCellular = true
@@ -827,10 +830,10 @@ func startOutcomes(_ c: StartCase) async {
     }
 }
 
-/// A scan that ran out of time isn't repeated for 10 minutes by an automatic start, one that
-/// found nothing not until the device is back on Wi‑Fi; Start (and Find RemotePairing Port)
-/// scans regardless (2a: F3/R5). The pause lives with the device's memory: a new device
-/// (removed and added again) scans at once.
+/// A scan that ran out of time isn't repeated for 10 minutes by an automatic start; one that
+/// found nothing neither, and four times as long after each such scan in a row, until the device
+/// is back on Wi‑Fi. Start (and Find RemotePairing Port) scans regardless (2a: F3/R5). The pause
+/// lives with the device's memory: a new device (removed and added again) scans at once.
 @MainActor @Test(arguments: [ReachabilityProbe.PortScan.notFound, .timedOut])
 func aFruitlessScanIsNotRepeatedForTenMinutesOnThisBridge(_ result: ReachabilityProbe.PortScan) async {
     let rig = Rig()
@@ -847,9 +850,15 @@ func aFruitlessScanIsNotRepeatedForTenMinutesOnThisBridge(_ result: Reachability
     #expect(rig.world.scans == 2) // a person asked
     rig.world.now += 601
     await rig.bridge.start(.retry)
-    // Up with no port anywhere looks like cellular: not again until back on Wi‑Fi or Start.
-    // A scan cut short says nothing of that, and runs again.
-    #expect(rig.world.scans == (result == .notFound ? 2 : 3))
+    #expect(rig.world.scans == 3)
+    // Up with no port anywhere again looks like cellular: 40 minutes now. A scan cut short says
+    // nothing of that, and runs again after 10.
+    rig.world.now += 601
+    await rig.bridge.start(.retry)
+    #expect(rig.world.scans == (result == .notFound ? 3 : 4))
+    rig.world.now += 1800
+    await rig.bridge.start(.retry)
+    #expect(rig.world.scans == (result == .notFound ? 4 : 5))
     rig.world.answering = [rig.bridge.profile.providerIP] // back on Wi‑Fi at its port
     await rig.bridge.start(.retry)
     #expect(rig.bridge.status == .waiting)
