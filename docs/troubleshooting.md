@@ -50,8 +50,8 @@ When in trouble, run `roamrun doctor` first.
   permission stays cleared with the folder put back hasn't been tried, nor whether device control
   then opens its devices as before.
 - **Device control's Set Up can stay on “Waiting for the device…”** while the device goes back to its
-  list ([#281](https://github.com/mh-mobile/RoamRun/issues/281); the cause isn't known). After
-  0.14.0, what came is logged: cancel and, before quitting RoamRun, open Activity log on the
+  list ([#281](https://github.com/mh-mobile/RoamRun/issues/281); the cause isn't known). From
+  0.15.0, what came is logged: cancel and, before quitting RoamRun, open Activity log on the
   device's page. Look at the lines from this try's “listening on” to its “not kept”.
   - “a connection from”: something reached RoamRun, and a line after it says why it ended before a
     code was shown (“the wait ended” is your Cancel). The address is the one on the local network or

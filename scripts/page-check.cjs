@@ -266,6 +266,9 @@ const checks = {
     // Backspace goes, also as an input alone; a composition given up after Select All (the field emptied) sends nothing.
     await page.keyboard.press("Backspace");
     await page.evaluate(() => document.execCommand("delete"));
+    // Delete with the caret before the field's space empties it too, and is no Backspace.
+    await page.press("#typing", "Home");
+    await page.keyboard.press("Delete");
     await page.press("#typing", "ControlOrMeta+a");
     await ime.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
     // A deletion in the composition that says it isn't composing (as Chrome may) is the composition's.
