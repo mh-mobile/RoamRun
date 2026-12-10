@@ -77,9 +77,11 @@ struct MainWindowView: View {
                 DeviceDetailView(profile: profile, bridge: bridge)
                     .id(profile.id) // fresh view state (e.g. an ongoing scan) per device
             } else if coordinator.profiles.isEmpty {
-                WelcomeView {
+                WelcomeView(onAdd: {
                     showAddDevice = true
-                }
+                }, onShare: {
+                    coordinator.showUSBSharing = true
+                })
             } else {
                 Text("Select a device")
                     .font(.title3)
@@ -88,6 +90,15 @@ struct MainWindowView: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    coordinator.showUSBSharing = true
+                } label: {
+                    Label("USB Sharing", systemImage: "cable.connector")
+                }
+                .help("USB Sharing")
+                .accessibilityIdentifier("open-usb-sharing")
+            }
             if coordinator.profiles.count > 1 {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
@@ -124,6 +135,9 @@ struct MainWindowView: View {
             SettingsView()
                 .environmentObject(coordinator)
         }
+        .sheet(isPresented: $coordinator.showUSBSharing) {
+            USBSharingView(sharing: coordinator.usbSharing)
+        }
         .onAppear {
             if coordinator.selectedID == nil {
                 coordinator.selectedID = coordinator.profiles.first?.id
@@ -131,6 +145,7 @@ struct MainWindowView: View {
             switch Snapshot.sheet {
             case "add": showAddDevice = true
             case "settings": showSettings = true
+            case "sharing": coordinator.showUSBSharing = true
             default: break
             }
             // A menu-bar app has no Dock icon, so its window gets lost behind
@@ -220,6 +235,7 @@ extension BridgeStatus {
 
 private struct WelcomeView: View {
     let onAdd: () -> Void
+    let onShare: () -> Void
     @State private var cliState = CLIInstaller.state
     @State private var cliError: String?
 
@@ -278,6 +294,8 @@ private struct WelcomeView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
+            Button("Share a USB Device…", action: onShare)
+                .controlSize(.large)
             cliOffer
         }
         .padding(32)

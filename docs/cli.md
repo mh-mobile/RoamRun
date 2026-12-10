@@ -13,6 +13,8 @@ roamrun up <name>             # start a bridge and show its progress; it runs un
 roamrun up <name> -d          # start it in the background; it survives closing the terminal
 roamrun status <name>         # exits 0 when Xcode can use the device
 roamrun down <name>           # stop a bridge, whether the app or another terminal started it
+roamrun share <udid> --allow <Mac>         # on the Mac with the cable: share a USB device with one Mac
+roamrun up <name> --via <Mac>              # bridge through that Mac's USB share
 roamrun doctor                # check Mac → Tailscale → device step by step, and say how to fix
 roamrun run <name> [--scheme S] [--logs]   # in a project folder: build, install, launch
 roamrun install <name> <App.ipa|App.app>   # install a build signed for the device
@@ -34,6 +36,28 @@ What each command does, more exactly:
 - `up -d` waits up to 60 seconds for Ready (or On this Wi‑Fi) and exits 1 if neither came. The
   bridge keeps trying in the background unless it met an error that retrying cannot fix. Its log
   is in `~/Library/Logs/RoamRun/`.
+- `share <udid> --allow <Mac>` runs on the Mac the device is plugged into, until Ctrl-C.
+  `<udid>` is the device's UDID, and `<Mac>` the Tailscale name or IPv4 address of the one Mac that
+  may use it. It listens on TCP port 42177 of this Mac's Tailscale IPv4 address and takes
+  connections from that Mac only, for that device only. Asked by that Mac, it also says which
+  device it shares (its UDID). It looks for the device every 5 seconds:
+  while a look doesn't find it, nothing new is taken, and the connections it carries end when the
+  device is back at another address or wasn't found three times in a row. It exits 1 when the
+  device or the Mac isn't found.
+- `up <name> --via <Mac>` bridges through that share instead of the device's own VPN.
+  `<Mac>` is the Tailscale IPv4 address of the Mac running `share`. A saved device without a UDID
+  takes the shared device's, kept once this Mac's pairing names the same device; no tunnel is
+  relayed before that. When the pairing names another one twice, between 20 seconds and 5 minutes
+  apart, the USB Mac shares another device than the saved one: `up` says so and exits 1, and no
+  UDID is saved. With `-d` the 60-second wait can end first, with 1 as well; the background bridge
+  then stops with that error in its log. A device saved with its UDID is only ever asked for by
+  that UDID: a share of another device refuses it, and `up` keeps retrying. It also
+  exits 1 when a bridge already runs through another route: `roamrun down <name>`
+  first. Without `--via`, `up` uses the connection saved in the app. `status --json` then says
+  `"network": "usb"` and names that Mac in `usbVia`; `vpnAddress` stays the device's own.
+  Device control's commands (`look`, `tap`, `type` and the others) don't go through the share: they
+  reach the device over its own VPN as before. What was run with it is in the
+  [README](../README.md#usb-through-another-mac).
 - `status` without a name lists every saved device and exits 0 if any one is ready, so name the
   device when a script needs the answer for that one. `--wait N` waits up to N seconds; it can
   return a few seconds late, because each round asks `devicectl` once.

@@ -36,6 +36,14 @@ struct BridgeEnv: Sendable {
         await ReachabilityProbe.checkTCP(host: $0, port: $1)
     }
 
+    var checkWiredTCP: @Sendable (WiredPeer, String, UInt16) async -> Bool = {
+        await $0.check(udid: $1, port: $2)
+    }
+
+    var askWiredUDID: @Sendable (WiredPeer) async -> String? = {
+        await $0.sharedUDID()
+    }
+
     var findRemotePairingPort: @Sendable (_ host: String) async -> ReachabilityProbe.PortScan = {
         await ReachabilityProbe.findRemotePairingPort(host: $0)
     }

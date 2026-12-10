@@ -143,6 +143,68 @@ If something doesn't work, run `roamrun doctor`. It checks the Mac, Tailscale an
 by step, and says how to fix what it finds. If that doesn't settle it, see
 [When something goes wrong](#when-something-goes-wrong).
 
+### USB through another Mac
+
+Use an iPhone connected by USB to a second Mac. Both Macs
+run Tailscale and the same RoamRun app. The Xcode Mac must already
+be paired with the iPhone and have it saved in RoamRun. A device saved without its UDID gets it
+from the USB Mac; RoamRun keeps it once the Xcode Mac's pairing names the same device.
+
+It was run end to end on 2026-12-09 with an iPhone Air on iOS 27.2.1 with Wi-Fi off, a Mac
+Studio running Xcode and a MacBook Pro with the cable. Three ways were run: USB Sharing in the
+app with `roamrun up <name> --via <Mac>`; `roamrun share` with `roamrun up <name> --via <Mac>`;
+and the connection saved in the app with the bridge started there, then plain `roamrun up`. Each
+time the bridge became ready over USB, `devicectl` launched an app, lldb attached and hit a
+breakpoint, and `roamrun down` left no helper processes. An iPad Air on iPadOS 27.0.1 passed the
+same checks with `roamrun share` and `--via`. Unplugging the cable during a debug session ends that
+session; plugged back in, the bridge recovered by itself and a new session attached.
+
+On 2026-12-10 an iPad saved without its UDID was bridged through `roamrun share`, with
+`roamrun up <name> --via <Mac>` and with the connection saved in the app, learning its UDID from
+the share. With another device shared, the bridge stopped with an error and saved nothing, both
+from `roamrun up <name> --via <Mac>` and in the app; in the app, sharing the iPad and pressing Try
+Again then bridged it.
+
+1. On the Mac with the cable, open **USB Sharing** from RoamRun's toolbar or menu
+   bar. Choose the connected iPhone and the Xcode Mac, then click **Start Sharing**.
+2. On the Xcode Mac, select the saved iPhone, then **Connection → Change… → USB
+   on another Mac**. Choose the Mac with the cable, save, and start the bridge.
+3. Pick the iPhone in Xcode. Keep RoamRun running on both Macs and the phone
+   connected and unlocked. Closing the sharing window keeps sharing active;
+   **Stop Sharing** or quitting the app ends it.
+
+The connection choice is saved and used by both the app and `roamrun up`.
+**Manage in RoamRun** moves a running Terminal bridge into the app using its
+current connection. To return to wireless, choose **Direct to device**.
+
+The same app also provides Terminal commands. On the Mac with the cable:
+
+```sh
+roamrun share <iphone-udid> --allow <xcode-mac-tailscale-ip>
+```
+
+On the Xcode Mac:
+
+```sh
+roamrun down iPhone                     # if a bridge already runs
+roamrun up iPhone --via <usb-mac-tailscale-ip> -d
+roamrun status iPhone --wait 60
+```
+
+Keep the sharing command running if using Terminal. Traffic follows
+`Xcode Mac → Tailscale → USB Mac → USB → iPhone`; the bridge doesn't use the phone's VPN.
+[Device control](#seeing-and-operating-the-device) does not go through the share: it still
+reaches the device over the device's own VPN.
+The helper binds TCP port 42177 on its Tailscale IPv4 address and accepts only
+the selected peer and device. It discovers the scoped USB IPv6 address through
+macOS and follows reconnects. Pairing and tunnel encryption stay end to end.
+
+`--via` overrides the saved connection for that CLI bridge, including `-d`.
+The phone's wireless address stays saved for switching back. `status` reports `USB`, and
+`doctor` checks the running USB route. Stop the bridge with `roamrun down iPhone`
+and the helper with Ctrl-C. No subnet routes or Tailscale Serve settings change.
+If the phone's RemotePairing port changes, refresh the saved port before retrying.
+
 ## Working away from the Mac
 
 - **To start a bridge, the device needs a Wi-Fi with internet access**, such as a café's or hotel's

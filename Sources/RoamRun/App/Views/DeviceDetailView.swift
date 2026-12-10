@@ -13,13 +13,14 @@ struct DeviceDetailView: View {
     @State private var showLog = Snapshot.expand
     @State private var renameRefusal: String?
     @State private var scanResult: String?
+    @State private var showConnection = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
                 StatusCard(profile: profile, bridge: bridge, external: external)
-                ConnectionPath(profile: profile, status: status)
+                connectionCard
                 DeviceControlRow(profile: profile)
 
                 VStack(alignment: .leading, spacing: 0) {
@@ -50,6 +51,19 @@ struct DeviceDetailView: View {
             // the toolbar follows the content width, so a narrow column left
             // a half-width band at the top.
             .frame(maxWidth: .infinity)
+        }
+        .sheet(isPresented: $showConnection) {
+            ConnectionSettingsView(profile: profile, current: wiredPeer)
+                .environmentObject(coordinator)
+        }
+        .onAppear {
+            // Only to name the USB Mac on the card; the connection sheet refreshes when it opens.
+            if wiredPeer != nil {
+                coordinator.refreshTailscale()
+            }
+            if Snapshot.sheet == "connection" {
+                showConnection = true
+            }
         }
         .alert("Rename Device", isPresented: $renaming) {
             TextField("Name", text: $newName)
@@ -99,6 +113,37 @@ struct DeviceDetailView: View {
         coordinator.status(of: profile.id)
     }
 
+    private var wiredPeer: WiredPeer? {
+        coordinator.wiredPeer(for: profile.id)
+    }
+
+    private var changingConnection: Bool {
+        coordinator.changingConnections.contains(profile.id)
+    }
+
+    private var connectionCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Connection").font(.headline)
+                    Text(wiredPeer.map {
+                        "USB on \(coordinator.macName(for: $0))"
+                    } ?? "Direct to device")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Change…") {
+                    showConnection = true
+                }
+                .disabled(changingConnection || scanning)
+                .accessibilityIdentifier("change-device-connection")
+            }
+            ConnectionPath(profile: profile, status: status, wiredHost: wiredPeer.map(coordinator.macName))
+        }
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 12).fill(.quaternary.opacity(0.35)))
+    }
+
     private var header: some View {
         HStack(spacing: 14) {
             Image(systemName: profile.symbol)
@@ -143,9 +188,13 @@ struct DeviceDetailView: View {
                 .controlSize(.large)
             }
         }
+        .disabled(changingConnection)
     }
 
     private var peerDescription: String {
+        if let peer = wiredPeer {
+            return "USB · \(coordinator.macName(for: peer))"
+        }
         let provider = MeshProvider(rawValue: profile.providerID)?.displayName ?? profile.providerID
         let host = profile.providerHostName
         return host.isEmpty || host == profile.providerIP
@@ -160,6 +209,9 @@ struct DeviceDetailView: View {
                 row("Bonjour instance", profile.instanceName)
                 row("Bonjour host", profile.bonjourHost)
                 row("RemotePairing port", "\(profile.remotePairingPort)")
+                if let peer = wiredPeer {
+                    row("USB Mac", peer.host)
+                }
                 if case .active(let local, let tunnels) = bridge.state {
                     row("Local relay", "\(InterfaceMonitor.currentIPv4() ?? "en0"):\(local)")
                     row("Tunnel relays", tunnelSummary(tunnels))
@@ -174,8 +226,9 @@ struct DeviceDetailView: View {
                         scanning = false
                     }
                 }
-                .disabled(scanning)
-                Text(scanResult ?? "Use if the device restarted and the bridge can't reach it.")
+                .disabled(scanning || wiredPeer != nil)
+                Text(wiredPeer != nil ? "Switch to a direct connection to refresh the saved port."
+                    : scanResult ?? "Use if the device restarted and the bridge can't reach it.")
                     .font(.caption)
                     .foregroundStyle(scanResult == nil ? .secondary : .primary)
             }
@@ -203,6 +256,7 @@ private struct StatusCard: View {
     @ObservedObject var bridge: ProxyBridge
     /// Set when `roamrun up` in a terminal owns this device.
     let external: StatusFile.Entry?
+    @State private var takeoverError: String?
 
     var body: some View {
         let status = external.map(\.kind) ?? bridge.status
@@ -234,6 +288,18 @@ private struct StatusCard: View {
                         systemImage: external.cli == true ? "terminal" : "macwindow")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                    Button(coordinator.changingConnections
+                        .contains(profile.id) ? "Moving bridge…" : "Manage in RoamRun")
+                    {
+                        Task {
+                            takeoverError = await coordinator.setConnection(profile.id, via: external.wiredPeer)
+                        }
+                    }
+                    .disabled(coordinator.changingConnections.contains(profile.id))
+                    .accessibilityIdentifier("manage-bridge-in-app")
+                }
+                if let takeoverError {
+                    Text(takeoverError).font(.callout).foregroundStyle(.red)
                 }
                 if status == .error && external == nil {
                     Button("Try Again") {
@@ -250,6 +316,15 @@ private struct StatusCard: View {
     }
 
     private func message(for status: BridgeStatus) -> String {
+        if let peer = coordinator.wiredPeer(for: profile.id) {
+            let host = coordinator.macName(for: peer)
+            switch status {
+            case .off: return "Start the bridge while \(host) shares this device in RoamRun. Keep the iPhone connected by USB and unlocked."
+            case .waiting: return "Keep USB Sharing running on \(host), with this Mac allowed. Connect and unlock the iPhone."
+            case .preparing: return "Connected through USB on \(host). Preparing the debug tunnel…"
+            default: break
+            }
+        }
         let vpn = MeshProvider(rawValue: profile.providerID) == .tailscale ? "Tailscale" : "the VPN"
         // A bridge run by `roamrun up` detects this in its own process, so this
         // app's flag doesn't see it: the only way here is its detail.
@@ -314,6 +389,7 @@ private struct StatusSurface: ViewModifier {
 private struct ConnectionPath: View {
     let profile: DeviceProfile
     let status: BridgeStatus
+    let wiredHost: String?
 
     var body: some View {
         let linked = status == .ready || status == .preparing
@@ -321,16 +397,22 @@ private struct ConnectionPath: View {
             node("laptopcomputer", "This Mac", active: status != .off)
             link(
                 active: linked,
-                label: profile.providerID == MeshProvider.tailscale.rawValue ? "Tailscale" : "Mesh VPN"
+                label: wiredHost != nil || profile.providerID == MeshProvider.tailscale.rawValue ? "Tailscale" : "Mesh VPN"
             )
+            if let wiredHost {
+                node("laptopcomputer", wiredHost, active: linked)
+                link(active: linked, label: "USB")
+            }
             node(profile.symbol, profile.displayName, active: linked)
         }
         .padding(.horizontal, 8)
         // One element: the line's color is what says "connected".
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "This Mac to \(profile.displayName) over \(profile.providerID == MeshProvider.tailscale.rawValue ? "Tailscale" : "the mesh VPN")"
-        )
+        .accessibilityLabel(wiredHost.map {
+            "This Mac through Tailscale to \($0), then USB to \(profile.displayName)"
+        }
+            ??
+            "This Mac to \(profile.displayName) over \(profile.providerID == MeshProvider.tailscale.rawValue ? "Tailscale" : "the mesh VPN")")
         .accessibilityValue(linked ? "Connected" : status == .local ? "Not needed: on this Mac's Wi‑Fi" :
             "Not connected")
     }

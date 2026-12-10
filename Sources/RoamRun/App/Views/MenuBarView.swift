@@ -29,6 +29,8 @@ struct MenuBarView: View {
             .disabled(coordinator.runningProfiles.isEmpty && coordinator.externalBridges.isEmpty)
         }
         Divider()
+        USBSharingMenuItem(sharing: coordinator.usbSharing)
+        Divider()
         Text("RoamRun \(Bundle.main.versionText)")
         if let newer = updates.available {
             Button {
@@ -57,6 +59,29 @@ struct MenuBarView: View {
     private func openMain() {
         openWindow(id: "main")
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+private struct USBSharingMenuItem: View {
+    @EnvironmentObject private var coordinator: AppCoordinator
+    @ObservedObject var sharing: USBSharingController
+
+    var body: some View {
+        Button {
+            coordinator.showUSBSharing = true
+            AppDelegate.openMain?()
+        } label: {
+            if let device = sharing.sharedDevice {
+                Text("USB: \(device.name) — \(sharing.connected ? "Sharing" : "Waiting for cable")")
+            } else {
+                Text("USB Sharing…")
+            }
+        }
+        if sharing.isSharing || sharing.starting {
+            Button("Stop USB Sharing") {
+                sharing.stop()
+            }
+        }
     }
 }
 
@@ -184,11 +209,15 @@ struct MenuBarIcon: View {
 
     private var icon: some View {
         Group {
-            switch coordinator.overallStatus {
-            case .ready: Image(systemName: "iphone.radiowaves.left.and.right")
-            case .error: Image(systemName: "exclamationmark.triangle")
-            case .off: Image(systemName: "iphone.slash")
-            default: Image(systemName: "iphone")
+            if coordinator.usbSharing.isSharing && coordinator.overallStatus != .error {
+                Image(systemName: "cable.connector")
+            } else {
+                switch coordinator.overallStatus {
+                case .ready: Image(systemName: "iphone.radiowaves.left.and.right")
+                case .error: Image(systemName: "exclamationmark.triangle")
+                case .off: Image(systemName: "iphone.slash")
+                default: Image(systemName: "iphone")
+                }
             }
         }
         .accessibilityLabel("RoamRun: \(coordinator.overallStatus.title)")
