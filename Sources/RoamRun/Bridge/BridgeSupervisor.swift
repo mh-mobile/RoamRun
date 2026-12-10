@@ -301,6 +301,12 @@ final class DeviceMemory {
         onCellular = false
     }
 
+    /// When scans start again, on whichever endpoint they are paused; nil if they aren't.
+    func scansPaused(now: Date) -> Date? {
+        guard let scanPause, now <= scanPause.until else { return nil }
+        return scanPause.until
+    }
+
     func scansPaused(of endpoint: String, now: Date) -> Bool {
         guard let scanPause, scanPause.endpoint == endpoint else { return false }
         return now <= scanPause.until

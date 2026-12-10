@@ -942,8 +942,10 @@ enum CLI {
         }) {
             return "Skipped \(dir.path): it is a link managed elsewhere"
         }
-        // By its bytes, as `staleSkills` reads it: a file that isn't UTF-8, or can't be read, is still not ours.
-        let ours = (try? Data(contentsOf: file))?.starts(with: Data("---\nname: roamrun\n".utf8)) ?? false
+        // By its bytes, as `staleSkills` reads it: a file that isn't UTF-8 is still not ours. One that can't be read
+        // throws: it may be ours, and the caller says so.
+        let ours = try fm.fileExists(atPath: file.path) &&
+            Data(contentsOf: file).starts(with: Data("---\nname: roamrun\n".utf8))
         if uninstall {
             guard ours else { return "Skipped \(dir.path): no RoamRun skill there" }
             try fm.removeItem(at: file) // the caller says it, and goes on to the other folders

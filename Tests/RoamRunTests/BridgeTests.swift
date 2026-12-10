@@ -848,7 +848,7 @@ func startOutcomes(_ c: StartCase) async {
 /// is back on Wi‑Fi. Start (and Find RemotePairing Port) scans regardless (2a: F3/R5). The pause
 /// lives with the device's memory: a new device (removed and added again) scans at once.
 @MainActor @Test(arguments: [ReachabilityProbe.PortScan.notFound, .timedOut])
-func aFruitlessScanIsNotRepeatedForTenMinutesOnThisBridge(_ result: ReachabilityProbe.PortScan) async {
+func aFruitlessScanIsNotRepeatedSoonOnThisBridge(_ result: ReachabilityProbe.PortScan) async {
     let rig = Rig()
     defer { rig.done() }
     rig.world.answering = []
@@ -856,6 +856,11 @@ func aFruitlessScanIsNotRepeatedForTenMinutesOnThisBridge(_ result: Reachability
     rig.world.scan = result
     await rig.bridge.start(.retry)
     #expect(rig.world.scans == 1)
+    // The status says so, and what scans now: only the log did.
+    #expect(rig.entry()?.detail.contains("searched for again until") == true)
+    #expect(rig.entry()?
+        .detail
+        .contains("Find RemotePairing Port in the app, or `roamrun up` again, scans now") == true)
     rig.world.now += 599
     await rig.bridge.start(.retry)
     #expect(rig.world.scans == 1)
@@ -890,7 +895,28 @@ func aFruitlessScanIsNotRepeatedForTenMinutesOnThisBridge(_ result: Reachability
     #expect(fresh.world.scans == 1)
 }
 
-/// Found under its Tailscale name at a new address: followed and saved.
+/// A scan that finds the port, even the one saved (its first check failed by chance), starts the count of
+/// fruitless scans afresh: the next one waits 10 minutes, not 40.
+@MainActor @Test func aScanThatFindsThePortStartsTheWaitsAfresh() async {
+    let rig = Rig()
+    defer { rig.done() }
+    rig.world.answering = []
+    rig.world.ping = .pong
+    rig.world.scan = .notFound
+    await rig.bridge.start(.retry)
+    rig.world.now += 601
+    rig.world.scan = .found(rig.bridge.profile.remotePairingPort)
+    await rig.bridge.start(.retry)
+    #expect(rig.world.scans == 2 && rig.bridge.status == .waiting)
+    rig.bridge.stop()
+    rig.world.scan = .notFound
+    await rig.bridge.start(.retry)
+    #expect(rig.world.scans == 3)
+    rig.world.now += 601
+    await rig.bridge.start(.retry)
+    #expect(rig.world.scans == 4)
+}
+
 /// Found under its Tailscale name at a new address: followed and saved only once RemotePairing
 /// answers there (2c: F37); a name now on a device that doesn't answer leaves the address alone.
 @MainActor @Test(arguments: [true, false])

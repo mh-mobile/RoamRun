@@ -816,4 +816,14 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(throws: (any Error).self) {
         try CLI.placeSkill(skill, in: locked, uninstall: true)
     }
+    // One that can't be read may be ours: it throws too, not "no RoamRun skill there".
+    let unreadable = root.appendingPathComponent("unreadable/roamrun")
+    _ = try CLI.placeSkill(skill, in: unreadable, uninstall: false)
+    try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable.appendingPathComponent("SKILL.md").path)
+    #expect(throws: (any Error).self) {
+        try CLI.placeSkill(skill, in: unreadable, uninstall: true)
+    }
+    #expect(throws: (any Error).self) {
+        try CLI.placeSkill(skill, in: unreadable, uninstall: false)
+    }
 }

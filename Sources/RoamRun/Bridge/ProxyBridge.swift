@@ -306,9 +306,20 @@ final class ProxyBridge: ObservableObject {
         guard gen == generation else { return }
         guard reachable else {
             unreachable = true
+            // Said here too, not only in the log: Start is then what finds a port that moved.
+            var waits = ""
+            if memory.onCellular {
+                waits = "; last seen on cellular, its port isn't searched for until it is back on Wi‑Fi" +
+                    " (Start in the app, or `roamrun up` again, scans now)"
+            } else if let until = memory.scansPaused(now: env.now()) {
+                waits =
+                    "; its port isn't searched for again until \(until.formatted(date: .omitted, time: .shortened))" +
+                    " (Start or Find RemotePairing Port in the app, or `roamrun up` again, scans now)"
+            }
             setState(
                 .error(
-                    "\(profile.providerIP) did not respond on RemotePairing port \(profile.remotePairingPort) — the device may be locked or asleep (unlock it and keep the screen on), off Wi-Fi, or its mesh VPN may be off"
+                    "\(profile.providerIP) did not respond on RemotePairing port \(profile.remotePairingPort) — the device may be locked or asleep (unlock it and keep the screen on), off Wi-Fi, or its mesh VPN may be off" +
+                        waits
                 )
             )
             return
@@ -1122,7 +1133,7 @@ final class ProxyBridge: ObservableObject {
             guard gen == generation else { return (p, false) }
             let wait = memory.scanFoundNothing(on: endpoint, now: env.now())
             log(
-                "no port on \(ip) answered as RemotePairing — not scanning there again for \(Int(wait / 60)) minutes (Start or Find RemotePairing Port scans now)"
+                "no port on \(ip) answered as RemotePairing — not scanning there again for \(Int(wait / 60)) minutes (Start or Find RemotePairing Port in the app, or `roamrun up` again, scans now)"
             )
             return (p, false)
         case .timedOut:
