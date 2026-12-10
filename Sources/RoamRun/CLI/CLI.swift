@@ -946,9 +946,7 @@ enum CLI {
         let ours = (try? Data(contentsOf: file))?.starts(with: Data("---\nname: roamrun\n".utf8)) ?? false
         if uninstall {
             guard ours else { return "Skipped \(dir.path): no RoamRun skill there" }
-            do { try fm.removeItem(at: file) } catch {
-                return "Couldn't remove \(file.path): \(error.localizedDescription)"
-            }
+            try fm.removeItem(at: file) // the caller says it, and goes on to the other folders
             rmdir(dir.path) // only if now empty
             return "Removed \(file.path)"
         }
@@ -1006,14 +1004,21 @@ enum CLI {
                 home.appendingPathComponent("\($0.home)/skills/roamrun")
             }
         }
+        let uninstall = args.contains("--uninstall")
+        var failed = false
         for dir in dirs {
             do {
-                print(try placeSkill(skill, in: dir, uninstall: args.contains("--uninstall")))
+                print(try placeSkill(skill, in: dir, uninstall: uninstall))
+            } catch where uninstall {
+                note(
+                    "roamrun: couldn't remove \(dir.appendingPathComponent("SKILL.md").path): \(error.localizedDescription)"
+                )
+                failed = true
             } catch {
                 stop("could not write \(dir.path): \(error.localizedDescription)")
             }
         }
-        exit(0)
+        exit(failed ? 1 : 0)
     }
 
     // MARK: - Helpers

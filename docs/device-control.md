@@ -61,7 +61,7 @@ roamrun elements iPhone                   # what accessibility says is on the sc
   `roamrun look` says it used the PNG on stderr ("the device's PNG: …"), and MCP's `look` in its answer. Tried
   on 2026-11-26 on an iPhone Duo, folded, during a Grok voice chat and a Voice Memos recording: the device
   refused the stream ("The device microphone or camera is currently in use"), and `roamrun look` and
-  `roamrun mcp`'s `look` gave the PNG and said so. Taps by it landed held upright and in landscape (a 1280 x 880
+  `roamrun mcp`'s `look` took the picture from the PNG (MCP's answer carries it as a JPEG) and said so. Taps by it landed held upright and in landscape (a 1280 x 880
   PNG); a tap after the device was turned was refused. Opened and folded with neither, looks came from the
   stream. A phone call wasn't tried.
 - `type` sends at most 2000 characters, about 16 a second; a newline is Return, and U+0008 Backspace. Under a

@@ -676,7 +676,7 @@ extension CLI {
                   : stray
                   ? "port \(tailnetPort) carries an entry with nothing behind it, left by a run that was killed: tailscale serve --https=\(tailnetPort) --set-path=/ off"
                   :
-                  "port \(tailnetPort) is serving \(served.described), which isn't RoamRun's. \(AppCoordinator.remedy(for: host.map { served.alongside($0) } ?? []))",
+                  "port \(tailnetPort) is serving \(served.described), which isn't RoamRun's. \(AppCoordinator.remedy(for: host.map { served.alongside($0) } ?? [], on: tailnetPort))",
               !failsDoctor(.notPublished))
         if !live, TailscaleClient.httpsEnabled() == false {
             check(false,
