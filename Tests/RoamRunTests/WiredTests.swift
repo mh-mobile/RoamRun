@@ -133,6 +133,18 @@ extension TimingSensitive {
                 WiredRule.route($0, pairingPort: 49152, pairingOpen: false, pairingClosedAt: nil, now: .now)
             }
         ) async throws -> (NWListener, UInt16, Counter) {
+            try await share(of: udid, device: device, accepted: Counter(), route: route)
+        }
+
+        /// As above, counting the connections the listener took in `accepted`.
+        private func share(
+            of udid: String,
+            device: String = "fe80::5%lo0",
+            accepted: Counter,
+            route: @escaping @Sendable (UInt16) -> WiredRule.Route = {
+                WiredRule.route($0, pairingPort: 49152, pairingOpen: false, pairingClosedAt: nil, now: .now)
+            }
+        ) async throws -> (NWListener, UInt16, Counter) {
             // On 127.0.0.1, where the asker dials: bound to any address, a relay test's listener on
             // 127.0.0.1 at the same port would take the connection.
             let parameters = NWParameters.tcp
@@ -142,6 +154,7 @@ extension TimingSensitive {
             // Kept as the share keeps them: a session nobody holds is gone before it reads a byte.
             let sessions = OSAllocatedUnfairLock<[WiredSession]>(initialState: [])
             listener.newConnectionHandler = { connection in
+                accepted.bump()
                 let session = WiredSession(connection, endpoint: USBEndpoint(udid: udid, address: device),
                                            queue: queue, pairingPort: {
                                                49152
@@ -174,15 +187,20 @@ extension TimingSensitive {
         }
 
         @Test func theSessionAnswersTheQueryWithItsDeviceAndEnds() async throws {
-            let (listener, port, ended) = try await share(of: wiredUDID)
+            let accepted = Counter()
+            let (listener, port, ended) = try await share(of: wiredUDID, accepted: accepted)
             defer { listener.cancel() }
             let peer = WiredPeer(host: "127.0.0.1")
             let answer = WiredAnswer(udid: wiredUDID, pairingPort: 49152)
-            #expect(await peer.ask(port: port) == answer)
+            // Where it stopped, if it did: whether the listener took the connection, and its state.
+            func state() -> Comment {
+                "accepted \(accepted.value), ended \(ended.value), listener \(listener.state)"
+            }
+            #expect(await peer.ask(port: port) == answer, state())
             #expect(try await eventually {
                 ended.value == 1
-            }) // the asking side closed: nothing is left open
-            #expect(await peer.ask(port: port) == answer) // each query is its own session
+            }, state()) // the asking side closed: nothing is left open
+            #expect(await peer.ask(port: port) == answer, state()) // each query is its own session
         }
 
         @Test func aSessionWithoutAUsableUDIDAnswersNothing() async throws {
