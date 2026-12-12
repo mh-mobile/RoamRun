@@ -39,13 +39,17 @@ What each command does, more exactly:
 - `share <udid> --allow <Mac>` runs on the Mac the device is plugged into, until Ctrl-C.
   `<udid>` is the device's UDID, and `<Mac>` the Tailscale name or IPv4 address of the one Mac that
   may use it. It listens on TCP port 42177 of this Mac's Tailscale IPv4 address and takes
-  connections from that Mac only, for that device only. Asked by that Mac, it also says which
-  device it shares (its UDID). It looks for the device every 5 seconds:
+  connections from that Mac only (by its address and, through `tailscale whois`, by which machine
+  has it), for that device only, and only to the device's RemotePairing port and its tunnels; it
+  prints each connection it refuses. Asked by that Mac, it also says which device it shares (its
+  UDID) and its RemotePairing port. If Tailscale restarts, it binds its port again every 5
+  seconds. It looks for the device every 5 seconds:
   while a look doesn't find it, nothing new is taken, and the connections it carries end when the
   device is back at another address or wasn't found three times in a row. It exits 1 when the
-  device or the Mac isn't found.
+  device or the Mac isn't found. [usb.md](usb.md) says what it lets through.
 - `up <name> --via <Mac>` bridges through that share instead of the device's own VPN.
-  `<Mac>` is the Tailscale IPv4 address of the Mac running `share`. A saved device without a UDID
+  `<Mac>` is the Tailscale name or IPv4 address of the Mac running `share`; a name is looked up on
+  Tailscale, and `up` exits 1 when no one machine has it. A saved device without a UDID
   takes the shared device's, kept once this Mac's pairing names the same device; no tunnel is
   relayed before that. When the pairing names another one twice, between 20 seconds and 5 minutes
   apart, the USB Mac shares another device than the saved one: `up` says so and exits 1, and no

@@ -51,7 +51,9 @@ import Testing
     "docs/install.md",
     "docs/install.ja.md",
     "docs/troubleshooting.md",
-    "docs/troubleshooting.ja.md"
+    "docs/troubleshooting.ja.md",
+    "docs/usb.md",
+    "docs/usb.ja.md"
 ])
 func everyDocumentedCommandParses(_ doc: String) throws {
     let root = URL(fileURLWithPath: #filePath)

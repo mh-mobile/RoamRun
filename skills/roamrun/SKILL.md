@@ -181,8 +181,10 @@ introduced; you can run the commands, they do the rest.
 ## 3. Get the device ready
 
 For an iPhone plugged into a second Mac, run
-`roamrun share <udid> --allow <xcode-mac-tailscale-ip>` on that Mac and leave it running.
-Both Macs use Tailscale and the same RoamRun build.
+`roamrun share <udid> --allow <xcode-mac>` on that Mac and leave it running (`<xcode-mac>`: its
+Tailscale name or IPv4). Both Macs use Tailscale and the same RoamRun build. The share lets only
+that Mac through, and only to the device's RemotePairing port and its tunnels; on a tailnet with
+restrictive access rules, TCP 42177 must be allowed from the Xcode Mac to the USB Mac.
 The Xcode Mac needs an existing pairing and a saved profile. A profile without a UDID takes the
 shared device's, kept once the Xcode Mac's pairing names the same device. If the USB Mac shares
 another device than that profile's, `up --via` says so and exits 1 without saving a UDID (with
@@ -190,11 +192,11 @@ another device than that profile's, `up --via` says so and exits 1 without savin
 then start the bridge again.
 Stop an existing bridge before changing routes (`up --via` beside a bridge on
 another route exits 1 and says so), then use
-`roamrun up iPhone --via <usb-mac-tailscale-ip> -d` instead of the plain `up`
+`roamrun up iPhone --via <usb-mac> -d` (its Tailscale name or IPv4) instead of the plain `up`
 below. The bridge doesn't use the iPhone's VPN; device control still does.
 Keep the phone connected and unlocked.
 Status reports network `usb` (and the USB Mac as `usbVia` in `--json`), and doctor
-checks the active USB route. Stop sharing with Ctrl-C.
+checks the active USB route. Stop sharing with Ctrl-C (docs/usb.md has the details).
 
 ```sh
 roamrun devices                       # saved devices + UDID + id (use the id for a name starting with "-")
