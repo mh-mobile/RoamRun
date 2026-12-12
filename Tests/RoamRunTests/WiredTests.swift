@@ -445,6 +445,30 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(USBDevice.parse(properties, connections: "") == nil)
 }
 
+@Test func savedUSBConnectionSurvivesConcurrentProfileUpdates() throws {
+    let base = DeviceProfile(displayName: "Phone", instanceName: "test", serviceType: "_remotepairing._tcp",
+                             domain: "local", remotePairingPort: 49152, bonjourHost: "phone.local", txt: [:],
+                             providerID: "tailscale", providerHostName: "phone", providerIP: "100.64.0.11",
+                             udid: wiredUDID)
+    var chosen = base
+    chosen.wiredPeer = WiredPeer(host: "100.64.0.20")
+    var staleCLI = base
+    staleCLI.remotePairingPort = 50000
+    let merged = try #require(ProfileStore.merge(base: [base], wanted: [staleCLI], disk: [chosen]).first)
+    #expect(merged.wiredPeer == chosen.wiredPeer)
+    #expect(merged.remotePairingPort == 50000)
+    #expect(merged.providerIP == base.providerIP)
+    #expect(try JSONDecoder().decode(DeviceProfile.self, from: JSONEncoder().encode(merged)) == merged)
+    var direct = merged
+    direct.wiredPeer = nil
+    #expect(ProfileStore.merge(base: [merged], wanted: [direct], disk: [merged]).first?.wiredPeer == nil)
+    let legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(base)) as! [String: Any]
+    #expect(legacy["wiredPeer"] == nil)
+    #expect(try JSONDecoder()
+        .decode(DeviceProfile.self, from: JSONSerialization.data(withJSONObject: legacy))
+        .wiredPeer == nil)
+}
+
 /// One check that misses the device (a tool timing out) ends no session; the device at another
 /// address, or gone for several checks in a row, does. Nothing new is taken while it isn't seen.
 @Test func aMissedCheckKeepsUSBSessionsUntilTheDeviceMovesOrStaysGone() {
@@ -512,10 +536,13 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(next(.waiting, heard: true, gone: 600) == .wifi)
 }
 
-/// `vpnAddress` stays the device's own; the USB Mac has its key: a running bridge's route.
+/// `vpnAddress` stays the device's own; the USB Mac has its key: a running bridge's route,
+/// else the saved connection.
 @MainActor @Test func statusJSONNamesTheUSBMacBesideTheVPNAddress() throws {
     var direct = inertProfile("Phone")
     direct.udid = wiredUDID
+    var saved = direct
+    saved.wiredPeer = WiredPeer(host: "100.64.0.20")
     func entry(_ peer: WiredPeer?) -> StatusFile.Entry {
         .init(pid: 4242, cli: true, udid: wiredUDID, status: BridgeStatus.ready.title, detail: "", ready: true,
               tunnelPorts: [], updated: .now, state: BridgeStatus.ready.rawValue, network: peer == nil ? "wifi" : "usb",
@@ -527,8 +554,9 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     }
     let off = try json(direct, nil)
     #expect(off["vpnAddress"] as? String == direct.providerIP && off["usbVia"] is NSNull)
-    let via = try json(direct, entry(WiredPeer(host: "100.64.0.30")))
+    let via = try json(direct, entry(WiredPeer(host: "100.64.0.30"))) // up --via, nothing saved
     #expect(via["vpnAddress"] as? String == direct.providerIP)
     #expect(via["usbVia"] as? String == "100.64.0.30" && via["network"] as? String == "usb")
-    #expect(try json(direct, entry(nil))["usbVia"] is NSNull)
+    #expect(try json(saved, nil)["usbVia"] as? String == "100.64.0.20")
+    #expect(try json(saved, entry(nil))["usbVia"] is NSNull) // what runs, not what is saved
 }

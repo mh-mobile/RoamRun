@@ -162,6 +162,9 @@ final class ProfileStore {
             if mine.udid == old.udid, let learned = theirs.udid {
                 out.udid = learned
             }
+            if mine.wiredPeer == old.wiredPeer {
+                out.wiredPeer = theirs.wiredPeer
+            }
             return out
         }
     }
