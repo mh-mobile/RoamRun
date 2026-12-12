@@ -118,6 +118,28 @@ RoamRun では、デバイスへのつながりを「ブリッジ」と呼びま
 
 動かないときは `roamrun doctor` を実行します。Mac、Tailscale、デバイスの順に確かめて、直し方を表示します。それでも直らないときは、[困ったとき](#困ったとき)の表を見てください。
 
+### 別の Mac につないだ USB を使う
+
+iPhone を別の Mac に USB でつなぎ、その Mac を通して Xcode から使えます。どちらの Mac にも、Tailscale と同じビルドの RoamRun が必要です。Xcode を使う Mac は、先に iPhone とペアリングしておきます。RoamRun には、その iPhone を保存しておいてください。UDID なしで保存したデバイスは、USB をつないだ Mac から UDID を受け取ります。RoamRun がその UDID を保存するのは、Xcode を使う Mac のペアリングと照らして、同じデバイスだと確かめてからです。
+
+ケーブルをつないだ Mac では、次のコマンドを実行したままにします。止めるときは Ctrl-C を押します。
+
+```sh
+roamrun share <iphone-udid> --allow <xcode-mac-tailscale-ip>
+```
+
+Xcode を使う Mac では、次のように実行します。
+
+```sh
+roamrun down iPhone                     # すでにブリッジが動いている場合
+roamrun up iPhone --via <usb-mac-tailscale-ip> -d
+roamrun status iPhone --wait 60
+```
+
+iPhone はつないだまま、ロックを解除しておきます。通信は「Xcode を使う Mac → Tailscale → ケーブルをつないだ Mac → USB → iPhone」の順に流れます。ブリッジは、iPhone の VPN を使いません。[デバイス操作](#デバイスの画面を見て操作する)はこの共有を通らず、これまでどおり iPhone 自身の VPN でつながります。共有する側は、Tailscale の IPv4 アドレスの TCP ポート 42177 で待ち受け、選んだ Mac とデバイスの接続だけを受け付けます。サブネットルートや Tailscale Serve の設定は変えません。
+
+`status` は `USB` と表示し、`doctor` は動いている USB の経路を確かめます。
+
 ## Mac から離れて作業する
 
 - **ブリッジを始めるには、インターネット接続のある Wi-Fi にデバイスを接続しておきます**。カフェやホテルの Wi-Fi、モバイルルーター、別の電話のテザリングが使えます。モバイル通信だけでは始められません。デバイス自身のテザリングも使えません。

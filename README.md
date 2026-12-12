@@ -143,6 +143,39 @@ If something doesn't work, run `roamrun doctor`. It checks the Mac, Tailscale an
 by step, and says how to fix what it finds. If that doesn't settle it, see
 [When something goes wrong](#when-something-goes-wrong).
 
+### USB through another Mac
+
+Use an iPhone connected by USB to a second Mac. Both Macs run Tailscale and the same RoamRun
+build. The Xcode Mac must already be paired with the iPhone and have it saved in RoamRun. A device
+saved without its UDID gets it from the USB Mac; RoamRun keeps it once the Xcode Mac's pairing
+names the same device.
+
+On the Mac with the cable:
+
+```sh
+roamrun share <iphone-udid> --allow <xcode-mac-tailscale-ip>
+```
+
+On the Xcode Mac:
+
+```sh
+roamrun down iPhone                     # if a bridge already runs
+roamrun up iPhone --via <usb-mac-tailscale-ip> -d
+roamrun status iPhone --wait 60
+```
+
+Keep the sharing command running, and the phone connected and unlocked. Traffic follows
+`Xcode Mac → Tailscale → USB Mac → USB → iPhone`; the bridge doesn't use the phone's VPN.
+[Device control](#seeing-and-operating-the-device) does not go through the share: it still
+reaches the device over the device's own VPN.
+The helper binds TCP port 42177 on its Tailscale IPv4 address and accepts only
+the selected peer and device. It discovers the scoped USB IPv6 address through
+macOS and follows reconnects. Pairing and tunnel encryption stay end to end.
+
+`status` reports `USB`, and `doctor` checks the running USB route. Stop the bridge with
+`roamrun down iPhone` and the helper with Ctrl-C. No subnet routes or Tailscale Serve settings
+change.
+
 ## Working away from the Mac
 
 - **To start a bridge, the device needs a Wi-Fi with internet access**, such as a café's or hotel's

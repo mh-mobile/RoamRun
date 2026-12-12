@@ -137,13 +137,17 @@ enum BridgeState: Equatable {
     }
 }
 
-/// Which network a bridged device is on, as far as the bridge can tell: Wi‑Fi while
-/// it answers RemotePairing, cellular when only a tunnel set up before still runs.
+/// USB when explicitly selected; otherwise Wi‑Fi while RemotePairing answers,
+/// or cellular when only a previously established tunnel still runs.
 enum DeviceNetwork: String, Codable {
-    case wifi, cellular
+    case wifi, cellular, usb
 
     var title: String {
-        self == .wifi ? "Wi‑Fi" : "Cellular"
+        switch self {
+        case .wifi: return "Wi‑Fi"
+        case .cellular: return "Cellular"
+        case .usb: return "USB"
+        }
     }
 
     /// Off unless the user turned it on: over cellular every Run is paid for.
@@ -181,6 +185,8 @@ enum Link: Equatable {
         var probe: Probe?
         var keepOnCellular: Bool
         var now: Date
+        /// USB through another Mac: there or gone, with no cellular to tell apart.
+        var wired = false
     }
 
     /// A control channel gone this long, with nothing from the device, means it's gone:
@@ -190,6 +196,9 @@ enum Link: Equatable {
     static func next(_ link: Link, _ i: Inputs) -> Link {
         if i.controlOpen {
             return .wifi
+        }
+        if i.wired {
+            return i.heard ? .wifi : i.controlGoneFor >= waitAfter ? .waiting : link
         }
         if case .paused = link {
             return link
