@@ -11,9 +11,12 @@ The full requirements, installing and updating, building from source, what RoamR
   administrator is required.
 - **A device on iOS 17.4 or later.** RoamRun relays TCP only; it has no support for the QUIC
   tunnel of iOS 17.0–17.3. iPad, Apple Vision Pro and Apple TV were also used; "device" below
-  means any of the four. Apple Watch has not been tried, as there was none at hand. Tailscale has
-  no app for watchOS, so a watch can't be bridged on its own; whether one is reached through its
-  iPhone's bridge is not known.
+  means any of the four. Apple Watch can't be used. Tailscale has no app for watchOS, so a watch
+  can't be bridged on its own, and its iPhone's bridge doesn't reach it: Xcode pairs with the watch
+  itself and connects to it over Wi‑Fi. With the watch's Wi‑Fi off, Xcode couldn't reach it, with
+  its iPhone on the Mac's Wi‑Fi or on another Wi‑Fi through the iPhone's bridge (Xcode 27.3,
+  watchOS 27.2.1). A watch on the same Wi‑Fi as an iPhone away wasn't tried; the bridge relays to
+  the iPhone's address only.
 - **Xcode with `devicectl`** (Xcode 15 or later) that supports the device's iOS version; see
   [Apple's table](https://developer.apple.com/support/xcode/). `roamrun logs` and
   `roamrun run --logs` use `devicectl`'s `--console`, which came with Xcode 16.
