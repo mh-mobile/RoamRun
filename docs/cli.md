@@ -56,8 +56,7 @@ What each command does, more exactly:
   first. `status --json` then says
   `"network": "usb"` and names that Mac in `usbVia`; `vpnAddress` stays the device's own.
   Device control's commands (`look`, `tap`, `type` and the others) don't go through the share: they
-  reach the device over its own VPN as before. What was run with it is in the
-  [README](../README.md#usb-through-another-mac).
+  reach the device over its own VPN as before.
 - `status` without a name lists every saved device and exits 0 if any one is ready, so name the
   device when a script needs the answer for that one. `--wait N` waits up to N seconds; it can
   return a few seconds late, because each round asks `devicectl` once.

@@ -24,31 +24,128 @@ private let wiredUDID = "00008150-0000000000000001"
     #expect(WiredRequest.bodySize(futureVersion) == nil)
 }
 
-@Test func theShareSaysWhichDeviceItServes() throws {
+@Test func theShareSaysWhichDeviceItServesAndItsPairingPort() throws {
     #expect(WiredRequest.query.count == WiredRequest.headerSize)
     #expect(WiredRequest.bodySize(WiredRequest.query) == nil) // never taken for a relay request
-    let answer = try #require(WiredRequest.answer(wiredUDID))
-    #expect(WiredRequest.answered(answer) == wiredUDID)
+    let answer = try #require(WiredRequest.answer(wiredUDID, pairingPort: 49152))
+    #expect(WiredRequest.answered(answer) == WiredAnswer(udid: wiredUDID, pairingPort: 49152))
     #expect(WiredRequest.answered(answer.dropLast()) == nil)
-    #expect(WiredRequest.answer("../../pair-record") == nil)
-    #expect(WiredRequest.answered(Data([17]) + Data("../../pair-record".utf8)) == nil)
+    let unknown = try #require(WiredRequest.answer(wiredUDID, pairingPort: nil))
+    #expect(WiredRequest.answered(unknown) == WiredAnswer(udid: wiredUDID, pairingPort: nil))
+    #expect(WiredRequest.answer("../../pair-record", pairingPort: 49152) == nil)
+    #expect(WiredRequest.answered(Data([17]) + Data("../../pair-record".utf8) + Data([192, 0])) == nil)
+}
+
+/// Only the RemotePairing port the device advertises on USB, and tunnel ports while a pairing
+/// session is open or just closed. Lockdown, RemoteServiceDiscovery and low ports never.
+@Test func theShareRoutesOnlyPairingAndTunnelPorts() {
+    let now = Date()
+    func route(_ port: UInt16, pairing: UInt16? = 49152, open: Bool = false, closed: TimeInterval? = nil)
+        -> WiredRule.Route
+    {
+        WiredRule.route(port, pairingPort: pairing, pairingOpen: open,
+                        pairingClosedAt: closed.map {
+                            now.addingTimeInterval(-$0)
+                        }, now: now)
+    }
+    #expect(route(49152) == .pairing)
+    for port: UInt16 in [62078, 58783, 22, 1, 49151] {
+        guard case .refused = route(port, open: true) else { Issue.record("port \(port) was routed")
+            continue
+        }
+    }
+    guard case .refused = route(62078, pairing: 62078) else { Issue.record("62078 as the pairing port")
+        return
+    }
+    guard case .refused = route(49152, pairing: nil) else { Issue.record("routed before the port was known")
+        return
+    }
+    #expect(route(55001, open: true) == .tunnel)
+    #expect(route(55001, closed: WiredRule.tunnelGrace - 1) == .tunnel)
+    guard case .refused = route(55001, closed: WiredRule.tunnelGrace) else { Issue.record("tunnel after grace")
+        return
+    }
+    guard case .refused = route(55001) else { Issue.record("tunnel without pairing")
+        return
+    }
+}
+
+/// The address first, then whose it is on Tailscale; refused when Tailscale can't say.
+@Test func theShareAdmitsTheAllowedMacByAddressAndIdentity() {
+    let asked = OSAllocatedUnfairLock<[String]>(initialState: [])
+    func admit(_ ip: String?, owner: String?) -> WiredRule.Admission {
+        WiredRule.admit(from: ip, allowedIP: "100.64.0.2", allowedID: "nMac", owner: { ip in
+            asked.withLock {
+                $0.append(ip)
+            }
+            return owner
+        })
+    }
+    #expect(admit("100.64.0.2", owner: "nMac") == .admitted)
+    guard case .refused = admit("100.64.0.2", owner: "nOther") else { Issue.record("another machine admitted")
+        return
+    }
+    guard case .refused = admit("100.64.0.2", owner: nil) else { Issue.record("admitted without whois")
+        return
+    }
+    #expect(asked.withLock {
+        $0
+    } == ["100.64.0.2", "100.64.0.2", "100.64.0.2"])
+    guard case .refused = admit("100.64.0.3", owner: "nMac") else { Issue.record("another address admitted")
+        return
+    }
+    guard case .refused = admit(nil, owner: "nMac") else { Issue.record("no address admitted")
+        return
+    }
+    #expect(asked.withLock {
+        $0.count
+    } == 3) // a stranger's address costs no question to Tailscale
+}
+
+/// `--via` and `--allow` take a Tailscale name or IPv4 that names one machine with an IPv4.
+@Test func aTailnetPeerIsOneMachineByNameOrAddress() {
+    var studio = MeshDevice(id: "nStudio", name: "mac-studio", os: "macOS", ips: ["100.64.0.2", "fd7a::2"],
+                            online: true)
+    studio.dnsName = "mac-studio.example.ts.net"
+    let book = MeshDevice(id: "nBook", name: "macbook", os: "macOS", ips: ["100.64.0.3"], online: true)
+    let twin = MeshDevice(id: "nTwin", name: "MacBook", os: "macOS", ips: ["100.64.0.4"], online: true)
+    #expect(CLI.tailnetPeer("mac-studio", in: [studio, book])?.id == "nStudio")
+    #expect(CLI.tailnetPeer("Mac-Studio.example.ts.net", in: [studio, book])?.id == "nStudio")
+    #expect(CLI.tailnetPeer("100.64.0.3", in: [studio, book])?.id == "nBook")
+    #expect(CLI.tailnetPeer("macbook", in: [studio, book, twin]) == nil) // two by that name
+    #expect(CLI.tailnetPeer("nowhere", in: [studio, book]) == nil)
+    let v6only = MeshDevice(id: "nV6", name: "v6", os: "macOS", ips: ["fd7a::9"], online: true)
+    #expect(CLI.tailnetPeer("v6", in: [v6only]) == nil)
 }
 
 extension TimingSensitive {
-    /// `sharedUDID()` against the share's own session, over a socket on this Mac. The session is
-    /// made here for whoever connects: WiredShare.accept, which lets in the allowed Mac alone and
-    /// only on a Tailscale address, isn't run.
+    /// The share's own session, over sockets on this Mac. The session is made here for whoever
+    /// connects: WiredShare's admission, which lets in the allowed Mac alone and only on a
+    /// Tailscale address, isn't run (it is tested on its own).
     @Suite(.serialized) struct USBShareOnLocalhost {
-        /// A listener handing each connection to a session for `udid`; the port, and how many ended.
-        private func share(of udid: String) async throws -> (NWListener, UInt16, Counter) {
-            let listener = try NWListener(using: .tcp, on: .any)
+        /// A listener on 127.0.0.1 handing each connection to a session for `udid`, whose device
+        /// is at `device`; the port, and how many ended. `route`: the share's rule, by default
+        /// with RemotePairing on 49152 and no pairing session open.
+        private func share(
+            of udid: String,
+            device: String = "fe80::5%lo0",
+            route: @escaping @Sendable (UInt16) -> WiredRule.Route = {
+                WiredRule.route($0, pairingPort: 49152, pairingOpen: false, pairingClosedAt: nil, now: .now)
+            }
+        ) async throws -> (NWListener, UInt16, Counter) {
+            // On 127.0.0.1, where the asker dials: bound to any address, a relay test's listener on
+            // 127.0.0.1 at the same port would take the connection.
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            let listener = try NWListener(using: parameters)
             let queue = DispatchQueue(label: "roamrun.test.usb-share"), ended = Counter()
             // Kept as the share keeps them: a session nobody holds is gone before it reads a byte.
             let sessions = OSAllocatedUnfairLock<[WiredSession]>(initialState: [])
             listener.newConnectionHandler = { connection in
-                let session = WiredSession(connection, endpoint: USBEndpoint(udid: udid, address: "fe80::5%lo0"),
-                                           queue: queue)
-                {
+                let session = WiredSession(connection, endpoint: USBEndpoint(udid: udid, address: device),
+                                           queue: queue, pairingPort: {
+                                               49152
+                                           }, route: route) { _ in
                     ended.bump()
                 }
                 sessions.withLock {
@@ -80,18 +177,19 @@ extension TimingSensitive {
             let (listener, port, ended) = try await share(of: wiredUDID)
             defer { listener.cancel() }
             let peer = WiredPeer(host: "127.0.0.1")
-            #expect(await peer.sharedUDID(port: port) == wiredUDID)
+            let answer = WiredAnswer(udid: wiredUDID, pairingPort: 49152)
+            #expect(await peer.ask(port: port) == answer)
             #expect(try await eventually {
                 ended.value == 1
             }) // the asking side closed: nothing is left open
-            #expect(await peer.sharedUDID(port: port) == wiredUDID) // each query is its own session
+            #expect(await peer.ask(port: port) == answer) // each query is its own session
         }
 
         @Test func aSessionWithoutAUsableUDIDAnswersNothing() async throws {
             let (listener, port, ended) = try await share(of: "../../pair-record")
             defer { listener.cancel() }
             let began = Date()
-            #expect(await WiredPeer(host: "127.0.0.1").sharedUDID(port: port) == nil)
+            #expect(await WiredPeer(host: "127.0.0.1").ask(port: port) == nil)
             #expect(Date().timeIntervalSince(began) < 5) // closed by the session, not the asker's 6 s limit
             #expect(ended.value == 1)
         }
@@ -102,7 +200,149 @@ extension TimingSensitive {
             #expect(try await eventually {
                 listener.state == .cancelled
             })
-            #expect(await WiredPeer(host: "127.0.0.1").sharedUDID(port: port) == nil)
+            #expect(await WiredPeer(host: "127.0.0.1").ask(port: port) == nil)
+        }
+
+        /// A session asks the share's rule before it dials the device: refused, it ends without
+        /// its yes byte and the device sees nothing; routed, the device is dialed. (The ports the
+        /// rule refuses, lockdown and RemoteServiceDiscovery among them, are tested on the rule.)
+        @Test func aSessionDialsTheDeviceOnlyWhenTheRuleRoutesThePort() async throws {
+            let echo = try await EchoListener.start()
+            defer { echo.listener.cancel() }
+            let pairingOpen = OSAllocatedUnfairLock(initialState: false)
+            let (listener, port, ended) = try await share(of: wiredUDID, device: "127.0.0.1") { asked in
+                WiredRule.route(asked, pairingPort: 49152, pairingOpen: pairingOpen.withLock {
+                    $0
+                }, pairingClosedAt: nil, now: .now)
+            }
+            defer { listener.cancel() }
+            let peer = WiredPeer(host: "127.0.0.1")
+            let began = Date()
+            #expect(await peer.check(udid: wiredUDID, port: echo.port, sharePort: port) == false)
+            #expect(Date().timeIntervalSince(began) < 5) // closed by the session, not the asker's limit
+            #expect(try await eventually {
+                ended.value == 1
+            })
+            #expect(echo.accepted.value == 0)
+            for never: UInt16 in [62078, 58783] {
+                #expect(await peer.check(udid: wiredUDID, port: never, sharePort: port) == false)
+            }
+            pairingOpen.withLock {
+                $0 = true
+            }
+            #expect(await peer.check(udid: wiredUDID, port: echo.port, sharePort: port))
+            #expect(try await eventually {
+                echo.accepted.value == 1
+            })
+        }
+
+        /// A routed session says yes, then carries bytes both ways to the device's port.
+        @Test func aSessionRelaysBytesToTheDevicePort() async throws {
+            let echo = try await EchoListener.start()
+            defer { echo.listener.cancel() }
+            let (listener, port, _) = try await share(of: wiredUDID, device: "127.0.0.1") { _ in
+                .tunnel
+            }
+            defer { listener.cancel() }
+            let request = try #require(WiredRequest(udid: wiredUDID, port: echo.port).encoded)
+            let reply = try await roundTrip(port: port, sending: [request, Data("ping".utf8)], expecting: 5)
+            #expect(reply == Data([0]) + Data("ping".utf8))
+        }
+    }
+}
+
+/// A TCP listener on 127.0.0.1 sending back whatever it is sent.
+private struct EchoListener {
+    let listener: NWListener
+    let port: UInt16
+    let accepted: Counter
+
+    static func start() async throws -> EchoListener {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
+        let queue = DispatchQueue(label: "roamrun.test.echo"), accepted = Counter()
+        listener.newConnectionHandler = { connection in
+            accepted.bump()
+            connection.start(queue: queue)
+            @Sendable func echo() {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
+                    guard error == nil, let data, !data.isEmpty else { connection.cancel()
+                        return
+                    }
+                    connection.send(content: data, completion: .contentProcessed { _ in
+                        if !complete {
+                            echo()
+                        }
+                    })
+                }
+            }
+            echo()
+        }
+        let port = await withCheckedContinuation { (continuation: CheckedContinuation<UInt16, Never>) in
+            let once = OnceBox()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    once.run {
+                        continuation.resume(returning: listener.port?.rawValue ?? 0)
+                    }
+                case .failed, .waiting, .cancelled:
+                    once.run {
+                        continuation.resume(returning: 0)
+                    }
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+        }
+        // Ephemeral ports are 49152 and up, what a request may name.
+        return .init(listener: listener, port: try #require(port >= 49152 ? port : nil), accepted: accepted)
+    }
+}
+
+/// Sends `chunks` in order to 127.0.0.1:`port` and returns the first `expecting` bytes back.
+private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: Int) async throws -> Data? {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+        let connection = NWConnection(host: "127.0.0.1", port: .init(rawValue: port)!, using: .tcp)
+        let once = OnceBox()
+        let buffer = OSAllocatedUnfairLock<Data>(initialState: Data())
+        let finish: @Sendable (Data?) -> Void = { data in
+            once.run {
+                connection.cancel()
+                continuation.resume(returning: data)
+            }
+        }
+        @Sendable func read() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, error in
+                guard error == nil, let data, !data.isEmpty else { finish(nil)
+                    return
+                }
+                let all = buffer.withLock {
+                    $0.append(data)
+                    return $0
+                }
+                if all.count >= count {
+                    finish(all)
+                } else {
+                    read()
+                }
+            }
+        }
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                for chunk in chunks {
+                    connection.send(content: chunk, completion: .idempotent)
+                }
+                read()
+            case .failed, .cancelled: finish(nil)
+            default: break
+            }
+        }
+        connection.start(queue: .global())
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
+            finish(nil)
         }
     }
 }
@@ -204,11 +444,17 @@ extension TimingSensitive {
     let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
     let answers = OSAllocatedUnfairLock<[USBEndpoint?]>(initialState: [there, nil, there])
     let reports = OSAllocatedUnfairLock<[USBEndpoint?]>(initialState: [])
-    let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", endpoint: there,
+    let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", allowedID: "nMac", endpoint: there,
                            discover: {
                                answers.withLock {
                                    $0.removeFirst()
                                }
+                           },
+                           findPairingPort: { _ in
+                               49152
+                           },
+                           owner: { _ in
+                               "nMac"
                            },
                            onEndpoint: { endpoint in
                                reports.withLock {

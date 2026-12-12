@@ -434,9 +434,7 @@ enum CLI {
                 down(p)
             case "up":
                 guard name != nil, let p = targets.first else { fail("which device? " + names(profiles)) }
-                let wired = parsed.values["--via"].map {
-                    WiredPeer(host: $0)
-                }
+                let wired = parsed.values["--via"].map(viaPeer)
                 if parsed.flags.contains("-d") {
                     detach(p, verbose: parsed.flags.contains("-v"), wiredPeer: wired)
                 } else {

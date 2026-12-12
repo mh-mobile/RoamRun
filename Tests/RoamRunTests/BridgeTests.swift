@@ -756,7 +756,7 @@ func aWiredBridgeUsesOnlyItsSelectedUSBRoute(reachable: Bool) async {
         guard case .error(let message) = bridge.state else { Issue.record("Expected a USB error")
             return
         }
-        #expect(message.contains("USB via") && message.contains("roamrun share"))
+        #expect(message.contains("USB via") && message.contains("keep USB sharing on that Mac"))
     }
 }
 
@@ -765,8 +765,14 @@ func aWiredBridgeUsesOnlyItsSelectedUSBRoute(reachable: Bool) async {
 private final class FakeShare: @unchecked Sendable {
     var now = t0
     var device: String?
+    /// The RemotePairing port it finds on USB; `open`: the one it relays to (nil: any).
+    var pairingPort: UInt16?
+    var open: UInt16?
     var asked = 0
+    /// Asked for its RemotePairing port.
+    var portAsks = 0
     var checked: [String] = []
+    var pinged: [String] = []
     /// Written off the main actor while the test looks: under a lock.
     private let lock = NSLock()
     private var warmUps: [String] = []
@@ -801,10 +807,22 @@ private final class FakeShare: @unchecked Sendable {
             share.asked += 1
             return share.device
         }
+        env.askWiredShare = { _ in
+            share.portAsks += 1
+            return share.device.map {
+                WiredAnswer(udid: $0, pairingPort: share.pairingPort)
+            }
+        }
         // As the share: it takes a request for the device it serves, and no other.
-        env.checkWiredTCP = { _, udid, _ in
+        env.checkWiredTCP = { _, udid, port in
             share.checked.append(udid)
-            return udid == share.device
+            return udid == share.device && share.open.map {
+                $0 == port
+            } ?? true
+        }
+        env.ping = { ip in
+            share.pinged.append(ip)
+            return .pong
         }
         env.warmUp = { udid in
             share.warmUp(udid)
@@ -871,6 +889,62 @@ private let wiredPad = "00008132-000A00000000A001", wiredPhone = "00008150-000B0
     await rig.bridge.start(.manual)
     #expect(rig.share.asked == 1 && rig.bridge.relayUDIDsForTests == [wiredPad])
     #expect(rig.saved == [wiredPad.lowercased()])
+}
+
+/// After a restart the device advertises RemotePairing on another port: the share finds it on
+/// USB, and the bridge takes it from there instead of scanning the device's VPN address.
+@MainActor @Test func aUSBBridgeTakesTheRemotePairingPortItsShareFinds() async {
+    let rig = WiredRig(sharing: wiredPad, udid: wiredPad)
+    defer { rig.done() }
+    var changed: [UInt16] = []
+    rig.bridge.onProfileChange = {
+        changed.append($0.remotePairingPort)
+    }
+    let moved = rig.bridge.profile.remotePairingPort &+ 7
+    rig.share.pairingPort = moved
+    rig.share.open = moved
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.state.isActive)
+    #expect(rig.bridge.profile.remotePairingPort == moved && changed == [moved])
+}
+
+/// Stuck over USB, the sharing Mac answers a ping whatever the device does: unplugged, or the
+/// share stopped, the bridge keeps waiting. Only the share finding RemotePairing on another
+/// port (a restart) makes it look for the device again.
+@MainActor @Test func aStuckUSBBridgeWaitsUnlessItsShareFindsAnotherPort() async throws {
+    let rig = WiredRig(sharing: wiredPad, udid: wiredPad)
+    defer { rig.done() }
+    let saved = rig.bridge.profile.remotePairingPort
+    rig.share.pairingPort = saved
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.state.isActive)
+    func stuck(times: Int) async {
+        for _ in 0 ..< times {
+            rig.share.now += 61
+            rig.bridge.setLinkForTests(.waiting)
+            rig.bridge.tick()
+            await Task.yield()
+        }
+    }
+    rig.share.open = 1 // the device no longer answers through the share
+    let asked = rig.share.portAsks
+    await stuck(times: 3)
+    #expect(await eventuallyOnMain {
+        rig.share.portAsks > asked
+    })
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(rig.bridge.state.isActive && rig.share.pinged.isEmpty)
+    rig.share.device = nil // the share stopped
+    await stuck(times: 3)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(rig.bridge.state.isActive && rig.share.pinged.isEmpty)
+    rig.share.device = wiredPad
+    rig.share.pairingPort = saved &+ 7
+    await stuck(times: 3)
+    #expect(await eventuallyOnMain {
+        rig.bridge.status == .error
+    })
+    #expect(rig.share.pinged.isEmpty)
 }
 
 /// The share serves another device than this Mac's pairing names for the record. Once can be a

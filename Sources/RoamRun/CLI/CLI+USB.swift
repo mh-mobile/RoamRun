@@ -1,6 +1,41 @@
 import Foundation
+import Network
 
 extension CLI {
+    /// The one peer on this tailnet with that Tailscale name or IPv4 address, if it has an IPv4.
+    nonisolated static func tailnetPeer(_ wanted: String, in peers: [MeshDevice]) -> MeshDevice? {
+        let found = peers.filter {
+            $0.name.caseInsensitiveCompare(wanted) == .orderedSame
+                || $0.dnsName.caseInsensitiveCompare(wanted) == .orderedSame || $0.ips.contains(wanted)
+        }
+        guard found.count == 1, let peer = found.first, peer.ipv4.map(WiredShare.isTailnetIPv4) == true else {
+            return nil
+        }
+        return peer
+    }
+
+    /// `--via`'s Mac: a Tailscale IPv4 address as given, a name looked up on Tailscale.
+    static func viaPeer(_ wanted: String) -> WiredPeer {
+        if WiredShare.isTailnetIPv4(wanted) {
+            return WiredPeer(host: wanted)
+        }
+        guard IPv4Address(wanted) == nil, IPv6Address(wanted) == nil else {
+            fail("--via takes the USB Mac's Tailscale IPv4 address (100.64.0.0/10) or Tailscale name")
+        }
+        let peers: [MeshDevice]
+        do {
+            peers = try TailscaleClient.fromSettings().listDevices()
+        } catch {
+            fail(
+                "--via \(wanted): Tailscale couldn't list its machines (\(error.localizedDescription)). Use the Mac's Tailscale IPv4 address."
+            )
+        }
+        guard let ip = tailnetPeer(wanted, in: peers)?.ipv4 else {
+            fail("No unique Tailscale peer named \(wanted). Use its Tailscale IPv4 address.")
+        }
+        return WiredPeer(host: ip)
+    }
+
     static func share(_ parsed: Parsed) {
         guard let udid = parsed.words.first, WiredRequest.identity(udid) != nil,
               let allowed = parsed.values["--allow"]
@@ -10,15 +45,12 @@ extension CLI {
         Task {
             do {
                 let resolved = await Blocking.run {
-                    Result<(String, String), Error> {
+                    Result<(String, MeshDevice), Error> {
                         let client = TailscaleClient.fromSettings()
                         guard let own = try client.selfIPv4() else {
                             throw RelayError.bindFailed("This Mac has no Tailscale IPv4 address.")
                         }
-                        let peers = try client.listDevices().filter {
-                            $0.name.caseInsensitiveCompare(allowed) == .orderedSame || $0.ips.contains(allowed)
-                        }
-                        guard peers.count == 1, let peer = peers.first?.ipv4 else {
+                        guard let peer = tailnetPeer(allowed, in: try client.listDevices()) else {
                             throw RelayError
                                 .bindFailed(
                                     "No unique Tailscale peer named \(allowed). Use its Tailscale IPv4 address."
@@ -27,7 +59,8 @@ extension CLI {
                         return (own, peer)
                     }
                 }
-                let addresses = try resolved.get()
+                let (own, peer) = try resolved.get()
+                guard let allowedIP = peer.ipv4 else { stop("\(allowed) has no Tailscale IPv4 address.") }
                 guard let endpoint = await Blocking.run({
                     USBEndpoint.discover(udid: udid)
                 }) else {
@@ -35,19 +68,21 @@ extension CLI {
                         "USB device \(udid) was not found. Connect and unlock it, then check /usr/libexec/remotectl list."
                     )
                 }
-                let share = WiredShare(localIP: addresses.0, allowedIP: addresses.1, endpoint: endpoint,
+                let client = TailscaleClient.fromSettings()
+                let share = WiredShare(localIP: own, allowedIP: allowedIP, allowedID: peer.id, endpoint: endpoint,
                                        discover: {
                                            USBEndpoint.discover(udid: udid)
+                                       },
+                                       owner: {
+                                           client.owner(of: $0)
                                        },
                                        onEndpoint: { endpoint in
                                            print(endpoint.map {
                                                "USB device seen at \($0.address)"
                                            } ?? "USB device not seen; nothing new is accepted until it is back.")
                                        },
-                                       onFailure: { message in
-                                           Task { @MainActor in
-                                               stop("USB sharing stopped: " + message)
-                                           }
+                                       onEvent: { message in
+                                           print(message)
                                        })
                 try await share.start()
                 var sources: [AnyObject] = [share]
@@ -64,8 +99,10 @@ extension CLI {
                 }
                 keepAlive = sources
                 print("Sharing USB device \(udid) at \(endpoint.address)")
-                print("Listening on \(addresses.0):\(WiredPeer.port); allowing only \(addresses.1). Ctrl-C to stop.")
-                print("On the Xcode Mac: roamrun up <saved-device-name> --via \(addresses.0) -v")
+                print(
+                    "Listening on \(own):\(WiredPeer.port); allowing only \(peer.name) (\(allowedIP)). Ctrl-C to stop."
+                )
+                print("On the Xcode Mac: roamrun up <saved-device-name> --via \(own) -v")
             } catch { stop(error.localizedDescription) }
         }
     }

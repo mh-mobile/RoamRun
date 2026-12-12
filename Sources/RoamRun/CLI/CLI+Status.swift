@@ -507,10 +507,20 @@ extension CLI {
             // On this Wi‑Fi Xcode reaches the device directly: the VPN path doesn't matter.
             switch doctorPath(live[p.id]) {
             case .usb(let wired):
-                let fix = "Keep roamrun share running on that Mac with this Mac allowed, and the iPhone connected and unlocked."
+                let fix = "Keep USB sharing on that Mac, with this Mac allowed, and the iPhone connected and unlocked."
                 let known = live[p.id]?.udid ?? p.udid
                 // No UDID yet: the share's own, for this check alone. The bridge matches it to this Mac's pairing.
-                let shared = known == nil ? await wired.sharedUDID() : nil
+                let answer = await wired.ask()
+                let shared = known == nil ? answer?.udid : nil
+                if let answer, let port = answer.pairingPort, port != p.remotePairingPort,
+                   known.map({
+                       WiredRequest.identity($0) == WiredRequest.identity(answer.udid)
+                   }) ?? true
+                {
+                    note(
+                        "USB via \(wired.host): the device advertises RemotePairing on port \(port) there, not \(p.remotePairingPort) — the bridge takes it when it next looks for the device"
+                    )
+                }
                 if let udid = known ?? shared {
                     let open = await wired.check(udid: udid, port: p.remotePairingPort)
                     check(

@@ -341,7 +341,7 @@ final class ProxyBridge: ObservableObject {
             if let wiredPeer {
                 setState(
                     .error(
-                        "USB via \(wiredPeer.host) is unavailable — keep roamrun share running there with this Mac allowed, and the iPhone connected and unlocked"
+                        "USB via \(wiredPeer.host) is unavailable — keep USB sharing on that Mac, with this Mac allowed, and the iPhone connected and unlocked"
                     )
                 )
                 return
@@ -1124,7 +1124,14 @@ final class ProxyBridge: ObservableObject {
     /// (re-registered) or RemotePairing port (restarted). Returns the profile
     /// with whatever was learned, and whether the device answers there.
     private func relocate(gen: Int) async -> (DeviceProfile, Bool) {
-        guard wiredPeer == nil else { return (profile, false) }
+        if let wiredPeer {
+            guard let port = await sharedPairingPort(wiredPeer), port != profile.remotePairingPort
+            else { return (profile, false) }
+            var p = profile
+            p.remotePairingPort = port
+            log("the USB Mac finds RemotePairing on port \(port)")
+            return (p, await env.checkTCP(p.providerIP, port))
+        }
         var p = profile
         /// A new address Tailscale gave its name that didn't answer at the known port: scanned
         /// instead of the old one, and taken only if the scan finds RemotePairing there.
@@ -1262,8 +1269,14 @@ final class ProxyBridge: ObservableObject {
                 // Port closed while the device answers Tailscale: it moved. Silent there too, it moved
                 // when Tailscale gives its name another address. Otherwise asleep: keep waiting.
                 var moved = false
-                if !(await env.checkTCP(ip, profile.remotePairingPort)),
-                   profile.providerID == MeshProvider.tailscale.rawValue
+                if let wiredPeer {
+                    // The USB Mac answers whatever the device does: moved only when its share finds
+                    // RemotePairing on another port (a restart). Unplugged or not shared: keep waiting.
+                    moved = await sharedPairingPort(wiredPeer).map {
+                        $0 != profile.remotePairingPort
+                    } ?? false
+                } else if !(await env.checkTCP(ip, profile.remotePairingPort)),
+                          profile.providerID == MeshProvider.tailscale.rawValue
                 {
                     if await pingDevice(ip) == .pong {
                         moved = true
@@ -1586,6 +1599,15 @@ final class ProxyBridge: ObservableObject {
                 "What this Mac has saved for \(profile.displayName) is answered by another device paired with it. Remove \(profile.displayName) here and add it again (a Mac that is never on its Wi‑Fi: `roamrun devices add <line> --replace \(CLI.shellName(profile.displayName))`, with a line exported on one that is)."
             )
         )
+    }
+
+    /// The RemotePairing port the share finds on USB, if it serves this device.
+    private func sharedPairingPort(_ peer: WiredPeer) async -> UInt16? {
+        guard let answer = await env.askWiredShare(peer), let port = answer.pairingPort else { return nil }
+        if let known = wiredIdentity?.current, WiredRequest.identity(known) != WiredRequest.identity(answer.udid) {
+            return nil
+        }
+        return port
     }
 
     /// The USB Mac shares another device than the one this Mac's pairing names for our record.
