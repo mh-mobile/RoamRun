@@ -134,6 +134,14 @@ connection on it wasn't tried, as the iPad's Wi-Fi was off.
 
 On the Mac with the cable, with no device saved there, a `roamrun share` of the iPad was stopped from
 the app, and the iPad shared again from the USB Sharing window. The bridge on the Xcode Mac was Ready
-again by itself after 19 seconds, and a breakpoint hit through the app's share.
+again by itself after 19 seconds, and a breakpoint hit through the app's share. With the app sharing:
 
-Not run: Tailscale restarted during a share, and a share to a Mac on another network.
+- Tailscale was off for 20 seconds on the Mac with the cable. The share went on by itself, the bridge
+  stayed ready, and a breakpoint hit afterwards.
+- The Mac with the cable moved to a phone's cellular hotspot, the Xcode Mac staying on its own network.
+  The bridge was ready, a new one was Ready in 5 seconds, and a breakpoint hit. lldb took about 17
+  seconds to attach.
+- The Mac moved back, and the iPad was unplugged, restarted and plugged in again: the bridge was Ready by
+  itself, and a breakpoint hit. The iPad kept its RemotePairing port too.
+
+Not run: Tailscale restarted on the Xcode Mac, and a device that came back on another port.
