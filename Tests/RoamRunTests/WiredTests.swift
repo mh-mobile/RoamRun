@@ -620,6 +620,24 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(WiredRoute.thisRun(nil, saved: usb, mac: mac) == nil) // nothing runs elsewhere
 }
 
+/// Manage takes a bridge over at once only when it runs through the saved route.
+@Test func manageAsksOnlyWhenTheRoutesDiffer() {
+    let usb = WiredPeer(host: "100.64.0.20")
+    func ask(_ peer: WiredPeer?, saved: WiredPeer?) -> String? {
+        WiredRoute.manageQuestion(.init(pid: 4242, cli: true, status: BridgeStatus.ready.title, detail: "", ready: true,
+                                        tunnelPorts: [], updated: .now, wiredPeer: peer),
+                                  device: "iPhone", saved: saved)
+        { _ in
+            "MacBook"
+        }
+    }
+    #expect(ask(nil, saved: nil) == nil && ask(usb, saved: usb) == nil)
+    #expect(ask(usb, saved: nil)
+        == "iPhone is saved as Direct to device. The Terminal bridge uses USB on MacBook.")
+    #expect(ask(nil, saved: usb)
+        == "iPhone is saved as USB on MacBook. The Terminal bridge uses Direct to device.")
+}
+
 /// `up` meeting a bridge on another route names both, whether --via was typed or the route saved.
 @Test func upNamesBothRoutesWhenAnotherRuns() {
     let phone = inertProfile("My iPhone"), usb = WiredPeer(host: "100.64.0.20")

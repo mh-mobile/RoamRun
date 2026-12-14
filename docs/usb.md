@@ -54,6 +54,11 @@ route, with a line such as `This run: USB on <usb-mac> (Terminal)` below it. The
 stays saved: **Direct to device** goes back to it. Saving moves a running bridge to the new route; one
 run by `roamrun up` is stopped, and the app takes over.
 
+**Manage in RoamRun**, on the device's page while a Terminal bridge runs, stops that bridge and starts
+the app's. When the Terminal bridge runs through the saved route, it does so at once. When it runs
+through another, it asks which connection to keep: **Keep …** saves the Terminal bridge's route and
+starts the app's bridge on it, **Use …** starts it on the saved one, and **Cancel** changes nothing.
+
 **Find RemotePairing Port** scans the device's own address, so it is off while a USB route is saved.
 
 [Device control](device-control.md) (`look`, `tap`, `type` and the others) doesn't go through the

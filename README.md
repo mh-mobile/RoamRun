@@ -155,7 +155,8 @@ what the share lets through.
 
 On the Mac with the cable, **USB Sharing** in the app's toolbar or menu bar does the same as
 `roamrun share`. The app can save the route here: **Connection → Change… → USB on another Mac** on
-the device's page. Its bridge and plain `roamrun up` then use it.
+the device's page. Its bridge and plain `roamrun up` then use it. **Manage in RoamRun** moves a
+bridge running in Terminal into the app; when its route isn't the saved one, it asks which to keep.
 
 ## Working away from the Mac
 

@@ -374,6 +374,16 @@ enum WiredRoute {
         return "This run: \(name(running.wiredPeer, mac: mac)) "
             + (running.cli == true ? "(Terminal)" : "(another copy of RoamRun)")
     }
+
+    /// What Manage asks before it takes over a bridge whose route isn't the saved one; nil: nothing to ask.
+    static func manageQuestion(_ running: StatusFile.Entry, device: String, saved: WiredPeer?,
+                               mac: (WiredPeer) -> String) -> String?
+    {
+        guard running.wiredPeer != saved else { return nil }
+        return "\(device) is saved as \(name(saved, mac: mac)). "
+            + "\(running.cli == true ? "The Terminal bridge" : "The other copy's bridge") uses "
+            + "\(name(running.wiredPeer, mac: mac))."
+    }
 }
 
 /// Who may use the share, and which of the device's ports.

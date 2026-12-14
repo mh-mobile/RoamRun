@@ -304,6 +304,9 @@ private struct StatusCard: View {
     @ObservedObject var bridge: ProxyBridge
     /// Set when `roamrun up` in a terminal owns this device.
     let external: StatusFile.Entry?
+    @State private var takeoverError: String?
+    /// The bridge Manage asks about, as it ran when the button was pressed.
+    @State private var asking: StatusFile.Entry?
 
     var body: some View {
         let status = external.map(\.kind) ?? bridge.status
@@ -335,6 +338,20 @@ private struct StatusCard: View {
                         systemImage: external.cli == true ? "terminal" : "macwindow")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                    Button(coordinator.changingConnections
+                        .contains(profile.id) ? "Moving bridge…" : "Manage in RoamRun")
+                    {
+                        if question(external) == nil {
+                            manage(via: external.wiredPeer)
+                        } else {
+                            asking = external
+                        }
+                    }
+                    .disabled(coordinator.changingConnections.contains(profile.id))
+                    .accessibilityIdentifier("manage-bridge-in-app")
+                }
+                if let takeoverError {
+                    Text(takeoverError).font(.callout).foregroundStyle(.red)
                 }
                 if status == .error && external == nil {
                     Button("Try Again") {
@@ -348,6 +365,38 @@ private struct StatusCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(StatusSurface(color: status.color))
+        .alert("Which connection should RoamRun keep?", isPresented: Binding(
+            get: {
+                asking != nil
+            }, set: {
+                if !$0 {
+                    asking = nil
+                }
+            }
+        ), presenting: asking) { running in
+            // The default button leaves what is saved as it is.
+            Button("Use \(WiredRoute.name(profile.wiredPeer, mac: coordinator.macName))") {
+                manage(via: profile.wiredPeer)
+            }
+            .keyboardShortcut(.defaultAction)
+            Button("Keep \(WiredRoute.name(running.wiredPeer, mac: coordinator.macName))") {
+                manage(via: running.wiredPeer)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { running in
+            Text(question(running) ?? "")
+        }
+    }
+
+    private func question(_ running: StatusFile.Entry) -> String? {
+        WiredRoute.manageQuestion(running, device: profile.displayName, saved: profile.wiredPeer,
+                                  mac: coordinator.macName)
+    }
+
+    private func manage(via peer: WiredPeer?) {
+        Task {
+            takeoverError = await coordinator.setConnection(profile.id, via: peer)
+        }
     }
 
     private func message(for status: BridgeStatus) -> String {

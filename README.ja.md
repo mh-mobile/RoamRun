@@ -124,7 +124,7 @@ RoamRun では、デバイスへのつながりを「ブリッジ」と呼びま
 
 別の Mac に USB でつないだデバイスを、Tailscale を通してこの Mac の Xcode から使えます。ケーブルをつないだ Mac では、`roamrun share <device-udid> --allow <xcode-mac>` を実行します。この Mac では、`roamrun up <name> --via <usb-mac> -d` を実行します。どちらの Mac にも同じビルドの RoamRun が必要です。この Mac は、先にデバイスとペアリングしておきます。共有が何を通すかなど、詳しくは [docs/usb.ja.md](docs/usb.ja.md) にあります。
 
-ケーブルをつないだ Mac では、`roamrun share` の代わりに、アプリのツールバーかメニューバーの **USB Sharing** でも共有できます。Xcode を使う Mac では、この経路をアプリに保存しておくこともできます。デバイスのページで **Connection → Change… → USB on another Mac** を選びます。保存すると、アプリのブリッジも、`--via` を付けない `roamrun up` も、この経路を使います。
+ケーブルをつないだ Mac では、`roamrun share` の代わりに、アプリのツールバーかメニューバーの **USB Sharing** でも共有できます。Xcode を使う Mac では、この経路をアプリに保存しておくこともできます。デバイスのページで **Connection → Change… → USB on another Mac** を選びます。保存すると、アプリのブリッジも、`--via` を付けない `roamrun up` も、この経路を使います。ターミナルで動かしているブリッジは、**Manage in RoamRun** でアプリに移せます。その経路が保存した経路と違うときは、どちらを残すか尋ねます。
 
 ## Mac から離れて作業する
 
