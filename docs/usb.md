@@ -132,4 +132,8 @@ On the iPad Air, with the route saved as USB: plain `roamrun up` and the app's b
 and through the app's a breakpoint hit. **Direct to device** was saved from the Connection sheet; a
 connection on it wasn't tried, as the iPad's Wi-Fi was off.
 
+On the Mac with the cable, with no device saved there, a `roamrun share` of the iPad was stopped from
+the app, and the iPad shared again from the USB Sharing window. The bridge on the Xcode Mac was Ready
+again by itself after 19 seconds, and a breakpoint hit through the app's share.
+
 Not run: Tailscale restarted during a share, and a share to a Mac on another network.

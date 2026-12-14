@@ -87,4 +87,6 @@ Xcode を使う Mac のアプリでデバイスを選び、**Connection → Chan
 
 経路を USB にして保存した iPad Air では、`--via` を付けない `roamrun up` でも、アプリのブリッジでも「Ready」になりました。アプリのブリッジでは、ブレークポイントでも止まりました。Connection のシートから **Direct to device** も保存しましたが、iPad の Wi-Fi を切っていたので、その経路でつながるかは試していません。
 
+ケーブルをつないだ Mac には、デバイスを保存していません。その Mac で、`roamrun share` による iPad の共有をアプリから止め、USB Sharing のウインドウで共有し直しました。Xcode を使う Mac のブリッジは、19 秒で自動的に「Ready」に戻りました。アプリの共有を通しても、ブレークポイントで止まりました。
+
 共有中の Tailscale の再起動と、別のネットワークにある Mac との共有は、確かめていません。
