@@ -119,4 +119,8 @@ session closed, not 30 seconds:
 - When its Wi-Fi was then turned off, the bridge stayed at "Connecting…" for at least 35 seconds, until
   it was started again. In another run it stayed there for 43 seconds and then went to Ready by itself.
 
+On the iPad Air, with the route saved as USB: plain `roamrun up` and the app's bridge were each Ready,
+and through the app's a breakpoint hit. **Direct to device** was saved from the Connection sheet; a
+connection on it wasn't tried, as the iPad's Wi-Fi was off.
+
 Not run: Tailscale restarted during a share, and a share to a Mac on another network.
