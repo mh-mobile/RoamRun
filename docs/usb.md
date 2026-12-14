@@ -169,6 +169,10 @@ again by itself after 19 seconds, and a breakpoint hit through the app's share. 
 - The Mac moved back, and the iPad was unplugged, restarted and plugged in again: the bridge was Ready by
   itself, and a breakpoint hit. The iPad kept its RemotePairing port too.
 
+**Manage in RoamRun**, with the iPad's bridge running in Terminal: through the saved route it moved at
+once. With **Direct to device** saved and `--via` running it asked, and each answer did what it says;
+after **Keep**, the app's bridge was Ready.
+
 Not run: Tailscale restarted on the Xcode Mac, and a device that came back on another port. Nor, with a
 device on USB, what the app and `share` say when a second share is started or something keeps the share
 from working: the runs above are of builds before that.
