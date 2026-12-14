@@ -341,7 +341,8 @@ private struct WelcomeView: View {
             cliOffer
         }
         .padding(32)
-        .frame(maxWidth: 520)
+        // With no minimum, the steps are measured a letter wide, and the window's content grows past its edges.
+        .frame(minWidth: 380, maxWidth: 520)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
