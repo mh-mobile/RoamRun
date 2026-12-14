@@ -404,7 +404,7 @@ bounded.
   The allowed Mac reaches the device's USB address on two kinds of port alone: the
   RemotePairing port the device advertises over USB (looked up with Bonjour on that
   interface), and, while a pairing session through the share is open or closed less
-  than two minutes ago, other ports of 49152 and above, which is where the device's
+  than 30 seconds ago, other ports of 49152 and above, which is where the device's
   tunnels listen. Lockdown (62078), RemoteServiceDiscovery (58783) and ports below
   49152 are always refused. Asked, the share tells that Mac which device it shares
   (its UDID) and its RemotePairing port. Bytes go through unchanged: pairing and the

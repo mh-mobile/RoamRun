@@ -322,7 +322,7 @@ struct USBPresence: Equatable {
 enum WiredRule {
     /// After the last pairing session closed, tunnel ports stay open this long: remotepairingd
     /// rebuilds its control channel about every 40 s, and may dial a tunnel in between.
-    static let tunnelGrace: TimeInterval = 120
+    static let tunnelGrace: TimeInterval = 30
     /// Lockdown and RemoteServiceDiscovery: never shared, whatever is asked.
     static let neverShared: Set<UInt16> = [62078, 58783]
 

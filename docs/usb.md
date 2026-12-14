@@ -46,7 +46,7 @@ share: it still reaches the device over the device's own VPN.
   - the RemotePairing port the device advertises over USB, which the share looks up with Bonjour
     on the USB interface;
   - other ports of 49152 and above (the device's tunnels), while a pairing session through the
-    share is open or closed less than two minutes ago.
+    share is open or closed less than 30 seconds ago.
 - Lockdown (62078), RemoteServiceDiscovery (58783) and ports below 49152 are always refused.
 - Asked, the share tells the allowed Mac which device it shares (its UDID) and its RemotePairing
   port.
@@ -77,4 +77,35 @@ direct bridge does.
 
 ## What was run
 
-Not yet on this build: the checks on real devices are still to be run.
+On December 13, 2026, with the Xcode Mac and the Mac with the cable on macOS 27.2.1, the iPhone on
+iOS 27.2.1, the iPad on iPadOS 27.0.1, and the device's Wi-Fi off:
+
+| | iPhone Air | iPad Air (M4) |
+|---|---|---|
+| `roamrun up --via <Mac's name> -d` to Ready | 5 s | 17 s |
+| An app launched with `devicectl` | yes | yes |
+| lldb attached, a breakpoint hit | yes | yes |
+| Asked for ports 62078 and 58783 | refused | refused |
+| Asked for another device's UDID | — | refused |
+| Unplugged, restarted, plugged in again | Ready by itself | — |
+
+- lldb itself crashed in some of the runs, on both devices, as the app stopped. The bridge was still
+  ready each time, and the other runs hit the breakpoint.
+- The iPhone advertised the same RemotePairing port after its restart: one that came back on another
+  port wasn't seen.
+
+On the iPhone Air, with an earlier build that let tunnels through for two minutes after the pairing
+session closed, not 30 seconds:
+
+- Left alone for 10 minutes, the bridge stayed ready, and a breakpoint hit afterwards. The pairing
+  session came back about every 39 seconds, and each tunnel began while one was open.
+- Unplugged and plugged in again, and with the share stopped and started again, the bridge was ready
+  again by itself.
+- A tunnel port asked for with no pairing session open, and connections from a Mac that wasn't the
+  allowed one, were refused.
+- With the iPhone on the Xcode Mac's Wi-Fi, macOS used it there directly. `devicectl` listed it
+  once, the bridge stayed at "Waiting for device", and `up -d` ended with exit status 1.
+- When its Wi-Fi was then turned off, the bridge stayed at "Connecting…" for at least 35 seconds, until
+  it was started again.
+
+Not run: Tailscale restarted during a share, and a share to a Mac on another network.

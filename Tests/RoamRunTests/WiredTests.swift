@@ -118,6 +118,13 @@ private let wiredUDID = "00008150-0000000000000001"
     #expect(CLI.tailnetPeer("v6", in: [v6only]) == nil)
 }
 
+/// Where these tests listen: a port from `band`, not whichever macOS hands out. One that was lately
+/// a client's port in this process (the relay tests') is dialed from that connection's local port,
+/// and fails ("Address already in use") for some seconds.
+private func usbTestEndpoint(in band: ClosedRange<UInt16>) -> NWEndpoint {
+    .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: freeBase(in: band, count: 1))!)
+}
+
 extension TimingSensitive {
     /// The share's own session, over sockets on this Mac. The session is made here for whoever
     /// connects: WiredShare's admission, which lets in the allowed Mac alone and only on a
@@ -148,7 +155,7 @@ extension TimingSensitive {
             // On 127.0.0.1, where the asker dials: bound to any address, a relay test's listener on
             // 127.0.0.1 at the same port would take the connection.
             let parameters = NWParameters.tcp
-            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            parameters.requiredLocalEndpoint = usbTestEndpoint(in: 12000 ... 17999)
             let listener = try NWListener(using: parameters)
             let queue = DispatchQueue(label: "roamrun.test.usb-share"), ended = Counter()
             // Kept as the share keeps them: a session nobody holds is gone before it reads a byte.
@@ -277,7 +284,7 @@ private struct EchoListener {
 
     static func start() async throws -> EchoListener {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        parameters.requiredLocalEndpoint = usbTestEndpoint(in: 64000 ... 65400)
         let listener = try NWListener(using: parameters)
         let queue = DispatchQueue(label: "roamrun.test.echo"), accepted = Counter()
         listener.newConnectionHandler = { connection in
@@ -314,7 +321,7 @@ private struct EchoListener {
             }
             listener.start(queue: queue)
         }
-        // Ephemeral ports are 49152 and up, what a request may name.
+        // 49152 and up: what a request may name.
         return .init(listener: listener, port: try #require(port >= 49152 ? port : nil), accepted: accepted)
     }
 }
