@@ -9,10 +9,15 @@ struct ConnectionSettingsView: View {
     @State private var saving = false
     @State private var error: String?
 
-    init(profile: DeviceProfile, current: WiredPeer?) {
+    /// Opens on the saved route, whatever a Terminal bridge runs through.
+    init(profile: DeviceProfile) {
         self.profile = profile
-        _useUSB = State(initialValue: current != nil)
-        _host = State(initialValue: current?.host ?? "")
+        _useUSB = State(initialValue: profile.wiredPeer != nil)
+        _host = State(initialValue: profile.wiredPeer?.host ?? "")
+    }
+
+    private var chosen: WiredPeer? {
+        useUSB ? WiredPeer(host: host) : nil
     }
 
     private var macs: [MeshDevice] {
@@ -63,7 +68,7 @@ struct ConnectionSettingsView: View {
                         .help("Refresh Macs")
                     }
                     Text(
-                        "On that Mac, open RoamRun → USB Sharing, select the iPhone, and allow this Mac. Keep the iPhone connected and unlocked."
+                        "On that Mac, run roamrun share with the device's UDID and allow this Mac. Keep the device connected and unlocked."
                     )
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -95,7 +100,7 @@ struct ConnectionSettingsView: View {
                     saving = true
                     error = nil
                     Task {
-                        error = await coordinator.setConnection(profile.id, via: useUSB ? WiredPeer(host: host) : nil)
+                        error = await coordinator.setConnection(profile.id, via: chosen)
                         saving = false
                         if error == nil {
                             dismiss()
@@ -104,7 +109,7 @@ struct ConnectionSettingsView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(useUSB && !WiredShare.isTailnetIPv4(host))
+                .disabled(chosen == profile.wiredPeer || useUSB && !WiredShare.isTailnetIPv4(host))
                 .accessibilityIdentifier("save-device-connection")
             }
         }

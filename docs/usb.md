@@ -34,6 +34,17 @@ roamrun status iPhone --wait 60
 device connected and unlocked. `status` reports `USB`, and `status --json` names the USB Mac in
 `usbVia`; `doctor` checks the USB route. Stop the bridge with `roamrun down iPhone`.
 
+### Saving the route
+
+In the app on the Xcode Mac, select the device, then **Connection → Change… → USB on another Mac**,
+choose the Mac with the cable and save. The app's bridge and plain `roamrun up` then use that route.
+`--via` overrides it for one CLI bridge and saves nothing: the Connection card keeps naming the saved
+route, with a line such as `This run: USB on <usb-mac> (Terminal)` below it. The device's own address
+stays saved: **Direct to device** goes back to it. Saving moves a running bridge to the new route; one
+run by `roamrun up` is stopped, and the app takes over.
+
+**Find RemotePairing Port** scans the device's own address, so it is off while a USB route is saved.
+
 [Device control](device-control.md) (`look`, `tap`, `type` and the others) doesn't go through the
 share: it still reaches the device over the device's own VPN.
 

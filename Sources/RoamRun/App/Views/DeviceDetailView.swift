@@ -53,12 +53,12 @@ struct DeviceDetailView: View {
             .frame(maxWidth: .infinity)
         }
         .sheet(isPresented: $showConnection) {
-            ConnectionSettingsView(profile: profile, current: wiredPeer)
+            ConnectionSettingsView(profile: profile)
                 .environmentObject(coordinator)
         }
         .onAppear {
             // Only to name the USB Mac on the card; the connection sheet refreshes when it opens.
-            if wiredPeer != nil {
+            if wiredPeer != nil || profile.wiredPeer != nil {
                 coordinator.refreshTailscale()
             }
             if Snapshot.sheet == "connection" {
@@ -113,6 +113,7 @@ struct DeviceDetailView: View {
         coordinator.status(of: profile.id)
     }
 
+    /// The live route: the path, the header and the details show it. The card names the saved one.
     private var wiredPeer: WiredPeer? {
         coordinator.wiredPeer(for: profile.id)
     }
@@ -126,10 +127,14 @@ struct DeviceDetailView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Connection").font(.headline)
-                    Text(wiredPeer.map {
-                        "USB on \(coordinator.macName(for: $0))"
-                    } ?? "Direct to device")
+                    Text(WiredRoute.name(profile.wiredPeer, mac: coordinator.macName))
                         .foregroundStyle(.secondary)
+                    if let run = WiredRoute.thisRun(external, saved: profile.wiredPeer, mac: coordinator.macName) {
+                        Text(run)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("connection-this-run")
+                    }
                 }
                 Spacer()
                 Button("Change…") {
@@ -226,8 +231,8 @@ struct DeviceDetailView: View {
                         scanning = false
                     }
                 }
-                .disabled(scanning || wiredPeer != nil)
-                Text(wiredPeer != nil ? "Switch to a direct connection to refresh the saved port."
+                .disabled(scanning || profile.wiredPeer != nil)
+                Text(profile.wiredPeer != nil ? "Switch to a direct connection to refresh the saved port."
                     : scanResult ?? "Use if the device restarted and the bridge can't reach it.")
                     .font(.caption)
                     .foregroundStyle(scanResult == nil ? .secondary : .primary)
@@ -306,8 +311,8 @@ private struct StatusCard: View {
         if let peer = coordinator.wiredPeer(for: profile.id) {
             let host = coordinator.macName(for: peer)
             switch status {
-            case .off: return "Start the bridge while roamrun share runs on \(host). Keep the iPhone connected by USB and unlocked."
-            case .waiting: return "Keep roamrun share running on \(host), with this Mac allowed. Connect and unlock the iPhone."
+            case .off: return "Start the bridge while \(host) shares the device. Keep the device connected there by USB and unlocked."
+            case .waiting: return "Keep USB sharing on \(host), with this Mac allowed, and the device connected there and unlocked."
             case .preparing: return "Connected through USB on \(host). Preparing the debug tunnel…"
             default: break
             }

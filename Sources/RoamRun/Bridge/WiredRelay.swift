@@ -318,6 +318,22 @@ struct USBPresence: Equatable {
     }
 }
 
+/// The route's names on the Connection card.
+enum WiredRoute {
+    static func name(_ peer: WiredPeer?, mac: (WiredPeer) -> String) -> String {
+        peer.map {
+            "USB on \(mac($0))"
+        } ?? "Direct to device"
+    }
+
+    /// What runs, where it isn't the saved route: a Terminal bridge started with --via.
+    static func thisRun(_ running: StatusFile.Entry?, saved: WiredPeer?, mac: (WiredPeer) -> String) -> String? {
+        guard let running, running.wiredPeer != saved else { return nil }
+        return "This run: \(name(running.wiredPeer, mac: mac)) "
+            + (running.cli == true ? "(Terminal)" : "(another copy of RoamRun)")
+    }
+}
+
 /// Who may use the share, and which of the device's ports.
 enum WiredRule {
     /// After the last pairing session closed, tunnel ports stay open this long: remotepairingd
