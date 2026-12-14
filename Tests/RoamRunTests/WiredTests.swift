@@ -534,6 +534,64 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
         .wiredPeer == nil)
 }
 
+/// The app shows a Terminal share from its record, while the process that wrote it runs.
+@MainActor @Test func aTerminalShareIsShownFromItsRecordWhileItRuns() throws {
+    let dir = scratchDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let sharing = USBSharingController()
+    sharing.refreshTerminal(in: dir) { _ in
+        true
+    }
+    #expect(sharing.now == nil) // no record
+    var record = ShareRecord(
+        pid: 4242,
+        started: 1,
+        udid: wiredUDID,
+        device: "Phone",
+        mac: "Mac Studio",
+        connected: true
+    )
+    try record.write(in: dir)
+    let mode = try FileManager.default
+        .attributesOfItem(atPath: dir.appendingPathComponent("usb-share.json").path)[.posixPermissions] as? Int
+    #expect(mode == 0o600)
+    sharing.refreshTerminal(in: dir) {
+        $0.pid == 4242
+    }
+    let now = try #require(sharing.now)
+    #expect(now == .init(udid: wiredUDID, device: "Phone", mac: "Mac Studio", connected: true, terminalPID: 4242))
+    #expect(now.shares(wiredUDID.lowercased()) && !now.shares("00008150-0000000000000002") && !now.shares(nil))
+    record.connected = false
+    try record.write(in: dir)
+    sharing.refreshTerminal(in: dir) { _ in
+        true
+    }
+    #expect(sharing.now?.connected == false)
+    sharing.refreshTerminal(in: dir) { _ in
+        false // killed: its record is left behind
+    }
+    #expect(sharing.now == nil)
+    // PID 1 is alive and no RoamRun: the check itself refuses it.
+    #expect(!ShareRecord.isLive(.init(pid: 1, udid: wiredUDID, mac: "", connected: true)))
+}
+
+@Test func aShareRemovesOnlyItsOwnRecord() throws {
+    let dir = scratchDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try ShareRecord(pid: 4242, udid: wiredUDID, mac: "Mac Studio", connected: true).write(in: dir)
+    func read() -> ShareRecord? {
+        ShareRecord.read(in: dir) { _ in
+            true
+        }
+    }
+    ShareRecord.remove(by: 4243, in: dir)
+    #expect(read()?.pid == 4242)
+    ShareRecord.remove(by: 4242, in: dir)
+    #expect(read() == nil)
+    try Data("{}".utf8).write(to: dir.appendingPathComponent("usb-share.json")) // unreadable: no share
+    #expect(read() == nil)
+}
+
 /// The card names the saved route, and the running one only where it is another.
 @Test func theCardNamesTheSavedRouteAndARunThroughAnother() {
     let usb = WiredPeer(host: "100.64.0.20"), other = WiredPeer(host: "100.64.0.30")

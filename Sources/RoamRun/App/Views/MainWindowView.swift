@@ -24,6 +24,32 @@ struct MainWindowView: View {
                         coordinator.profiles[$0]
                     }
                 }
+                // A saved device says so on its own row.
+                if let share = coordinator.usbSharing.now, !coordinator.profiles.contains(where: {
+                    share.shares($0.udid)
+                }) {
+                    Section("USB Sharing") {
+                        Button {
+                            coordinator.showUSBSharing = true
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "cable.connector")
+                                    .font(.title2)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 24)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(coordinator.name(of: share)).fontWeight(.medium).lineLimit(1)
+                                    SharedLabel(share: share)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, 4)
+                        .accessibilityIdentifier("sidebar-usb-share")
+                    }
+                }
             }
             .alert("Remove “\(pendingDelete?.displayName ?? "")”?", isPresented: Binding(
                 get: {
@@ -77,9 +103,11 @@ struct MainWindowView: View {
                 DeviceDetailView(profile: profile, bridge: bridge)
                     .id(profile.id) // fresh view state (e.g. an ongoing scan) per device
             } else if coordinator.profiles.isEmpty {
-                WelcomeView {
+                WelcomeView(onAdd: {
                     showAddDevice = true
-                }
+                }, onShare: {
+                    coordinator.showUSBSharing = true
+                })
             } else {
                 Text("Select a device")
                     .font(.title3)
@@ -88,6 +116,15 @@ struct MainWindowView: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    coordinator.showUSBSharing = true
+                } label: {
+                    Label("USB Sharing", systemImage: "cable.connector")
+                }
+                .help("USB Sharing")
+                .accessibilityIdentifier("open-usb-sharing")
+            }
             if coordinator.profiles.count > 1 {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
@@ -124,6 +161,10 @@ struct MainWindowView: View {
             SettingsView()
                 .environmentObject(coordinator)
         }
+        .sheet(isPresented: $coordinator.showUSBSharing) {
+            USBSharingView(sharing: coordinator.usbSharing)
+                .environmentObject(coordinator)
+        }
         .onAppear {
             if coordinator.selectedID == nil {
                 coordinator.selectedID = coordinator.profiles.first?.id
@@ -131,6 +172,7 @@ struct MainWindowView: View {
             switch Snapshot.sheet {
             case "add": showAddDevice = true
             case "settings": showSettings = true
+            case "sharing": coordinator.showUSBSharing = true
             default: break
             }
             // A menu-bar app has no Dock icon, so its window gets lost behind
@@ -166,9 +208,24 @@ private struct SidebarRow: View {
                     .labelStyle(StatusLabelStyle(color: status.color))
                     .font(.caption)
                     .spinning(status.isWorking)
+                if let share = coordinator.share(of: profile) {
+                    SharedLabel(share: share)
+                }
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+private struct SharedLabel: View {
+    let share: USBShareNow
+
+    var body: some View {
+        Label(share.connected ? "Shared with \(share.mac)" : "Shared with \(share.mac) · waiting for the cable",
+              systemImage: "cable.connector")
+            .labelStyle(StatusLabelStyle(color: share.connected ? .green : .yellow))
+            .font(.caption)
+            .lineLimit(1)
     }
 }
 
@@ -220,6 +277,7 @@ extension BridgeStatus {
 
 private struct WelcomeView: View {
     let onAdd: () -> Void
+    let onShare: () -> Void
     @State private var cliState = CLIInstaller.state
     @State private var cliError: String?
 
@@ -278,6 +336,8 @@ private struct WelcomeView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
+            Button("Share a USB Device…", action: onShare)
+                .controlSize(.large)
             cliOffer
         }
         .padding(32)

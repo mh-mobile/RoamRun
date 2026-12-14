@@ -10,7 +10,7 @@
 
 ## 始める
 
-ケーブルをつないだ Mac では、次のコマンドを実行したままにします。止めるときは Ctrl-C を押します。
+ケーブルをつないだ Mac では、RoamRun のツールバーかメニューバーから **USB Sharing** を開きます。デバイスと Xcode を使う Mac を選び、**Start Sharing** を押します。ウインドウを閉じても共有は続き、**Stop Sharing** を押すかアプリを終了すると止まります。ターミナルでは、次のコマンドを実行したままにします。止めるときは Ctrl-C を押します。
 
 ```sh
 roamrun share <device-udid> --allow <xcode-mac>
@@ -33,6 +33,10 @@ Xcode を使う Mac のアプリでデバイスを選び、**Connection → Chan
 **Find RemotePairing Port** はデバイス自身のアドレスを調べる機能です。そのため、USB の経路を保存している間は使えません。
 
 [デバイス操作](device-control.ja.md)（`look`、`tap`、`type` など）は、この共有を通りません。これまでどおり、デバイス自身の VPN でつながります。
+
+### ケーブルをつないだ Mac での表示
+
+デバイスを共有している間は、どの Mac と共有しているかがアプリに表示されます。表示されるのは、USB Sharing のウインドウ、メニューバー、サイドバー、デバイスのページです。その Mac に保存していないデバイスも、サイドバーに出ます。ターミナルで始めた共有も同じように表示され、どちらも **Stop Sharing** で止められます。そのために `roamrun share` は、動いている間だけ `~/Library/Application Support/RoamRun` に `usb-share.json` を置きます。
 
 ## 共有が通すもの
 

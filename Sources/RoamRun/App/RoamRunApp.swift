@@ -217,11 +217,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Dev builds only (`make app SNAPSHOT=1`); release builds contain none of this.
 /// `MB_SNAPSHOT=/path/shot.png` renders the main window to a PNG and quits —
 /// for UI checks without screen-recording rights.
-/// `MB_SNAPSHOT_SHEET=add|settings|connection` opens that sheet first; `MB_SNAPSHOT_EXPAND`
+/// `MB_SNAPSHOT_SHEET=add|settings|sharing|connection` opens that sheet first; `MB_SNAPSHOT_EXPAND`
 /// opens the detail sections. `MB_APPEARANCE=dark|light`; `MB_SNAPSHOT_DELAY` (s).
 /// `MB_FAKE_PROFILES` / `MB_FAKE_DEVICES`: see below (also without MB_SNAPSHOT, to look live).
-/// `MB_FAKE_USB` (any value): two fake Macs for the connection sheet, and the first fake profile
-/// set to USB.
+/// `MB_FAKE_USB` (any value): one fake USB iPhone and two fake Macs for the sharing and connection
+/// sheets, and the first fake profile set to USB. `MB_FAKE_USB_STATE=sharing` shows the sharing
+/// sheet as sharing; any other value, as waiting for the device. Nothing is shared.
 enum Snapshot {
     #if SNAPSHOT
         static let path = ProcessInfo.processInfo.environment["MB_SNAPSHOT"]
@@ -243,7 +244,7 @@ enum Snapshot {
                     providerHostName: "",
                     providerIP: "100.64.\(i / 250).\(i % 250 + 1)"
                 )
-                if i == 0, fakeMacs != nil {
+                if i == 0, fakeUSBDevices != nil {
                     profile.displayName = "iPhone Air"
                     profile.udid = "00008150-0000000000000001"
                     profile.deviceType = "iPhone"
@@ -266,11 +267,16 @@ enum Snapshot {
             ) }
         }
 
-        static let fakeMacs: [MeshDevice]? = ProcessInfo.processInfo.environment["MB_FAKE_USB"].map { _ in
+        static let fakeUSBDevices: [USBDevice]? = ProcessInfo.processInfo.environment["MB_FAKE_USB"].map { _ in
+            [.init(name: "iPhone Air", endpoint: .init(udid: "00008150-0000000000000001", address: "fe80::5%anri1"))]
+        }
+
+        static let fakeMacs: [MeshDevice]? = fakeUSBDevices.map { _ in
             [.init(id: "usb-mac", name: "MacBook Pro", os: "macOS", ips: ["100.64.0.20"], online: true),
              .init(id: "xcode-mac", name: "Mac Studio", os: "macOS", ips: ["100.64.0.30"], online: true)]
         }
 
+        static let fakeUSBState = ProcessInfo.processInfo.environment["MB_FAKE_USB_STATE"]
         private static func count(_ key: String) -> Int? {
             ProcessInfo.processInfo.environment[key].flatMap(Int.init)
         }
@@ -284,7 +290,9 @@ enum Snapshot {
         static let expand = false
         static let fakeProfiles: [DeviceProfile]? = nil
         static let fakeServices: [CapturedService]? = nil
+        static let fakeUSBDevices: [USBDevice]? = nil
         static let fakeMacs: [MeshDevice]? = nil
+        static let fakeUSBState: String? = nil
     #endif
 
     @MainActor static func scheduleIfRequested() {

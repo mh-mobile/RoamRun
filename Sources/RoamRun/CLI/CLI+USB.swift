@@ -36,6 +36,19 @@ extension CLI {
         return WiredPeer(host: ip)
     }
 
+    /// The app's window, sidebar and device page show it, and stop it by its PID.
+    private static var shareRecord: ShareRecord? {
+        didSet {
+            guard let shareRecord else {
+                ShareRecord.remove(by: getpid())
+                return
+            }
+            do { try shareRecord.write() } catch {
+                note("roamrun: the app won't show this share (\(error.localizedDescription))")
+            }
+        }
+    }
+
     static func share(_ parsed: Parsed) {
         guard let udid = parsed.words.first, WiredRequest.identity(udid) != nil,
               let allowed = parsed.values["--allow"]
@@ -80,17 +93,34 @@ extension CLI {
                                            print(endpoint.map {
                                                "USB device seen at \($0.address)"
                                            } ?? "USB device not seen; nothing new is accepted until it is back.")
+                                           Task { @MainActor in
+                                               shareRecord?.connected = endpoint != nil
+                                           }
                                        },
                                        onEvent: { message in
                                            print(message)
                                        })
                 try await share.start()
+                shareRecord = ShareRecord(pid: getpid(), started: StatusFile.myStart, udid: udid,
+                                          mac: peer.name, connected: true)
+                Task { // the device's name takes macOS's tools some seconds
+                    let name = await Blocking.run {
+                        USBDevice.discover()
+                            .first {
+                                $0.id.caseInsensitiveCompare(udid) == .orderedSame
+                            }?.name
+                    }
+                    if let name {
+                        shareRecord?.device = name
+                    }
+                }
                 var sources: [AnyObject] = [share]
                 for sig in [SIGINT, SIGTERM, SIGHUP] {
                     signal(sig, SIG_IGN)
                     let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
                     source.setEventHandler {
                         share.stop()
+                        shareRecord = nil
                         print("\nUSB sharing stopped.")
                         exit(0)
                     }

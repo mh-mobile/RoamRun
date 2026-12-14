@@ -16,7 +16,9 @@ bridges through it with `roamrun up <name> --via <usb-mac>`. Traffic follows
 
 ## Start
 
-On the Mac with the cable, leave this running (Ctrl-C stops it):
+On the Mac with the cable, open **USB Sharing** from RoamRun's toolbar or menu bar, choose the
+device and the Xcode Mac, then **Start Sharing**. Closing the window keeps sharing; **Stop Sharing**
+or quitting the app ends it. Or leave this running in Terminal (Ctrl-C stops it):
 
 ```sh
 roamrun share <device-udid> --allow <xcode-mac>
@@ -47,6 +49,13 @@ run by `roamrun up` is stopped, and the app takes over.
 
 [Device control](device-control.md) (`look`, `tap`, `type` and the others) doesn't go through the
 share: it still reaches the device over the device's own VPN.
+
+### On the Mac with the cable
+
+While a device is shared, the app there says so and with which Mac: in the USB Sharing window, the
+menu bar, the sidebar (also for a device not saved there) and the device's page. That goes for a
+share started in Terminal too, and **Stop Sharing** stops either. `roamrun share` leaves a record for
+this, `usb-share.json` in `~/Library/Application Support/RoamRun`, and removes it as it ends.
 
 ## What the share lets through
 

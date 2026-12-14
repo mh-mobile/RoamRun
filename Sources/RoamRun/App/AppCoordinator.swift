@@ -18,6 +18,7 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var externalBridges: [UUID: StatusFile.Entry] = [:]
     /// Sidebar selection — shared so the menu bar can open a given device.
     @Published var selectedID: UUID?
+    @Published var showUSBSharing = false
     @Published private(set) var changingConnections: Set<UUID> = []
     @Published var tailscaleCLIPath: String {
         didSet {
@@ -45,6 +46,7 @@ final class AppCoordinator: ObservableObject {
 
     let capture = BonjourCapture()
     let logStore = LogStore()
+    let usbSharing = USBSharingController()
 
     private let store = ProfileStore()
     private var tailscaleClient = TailscaleClient()
@@ -68,6 +70,7 @@ final class AppCoordinator: ObservableObject {
         }
     )
     private var bridgeObservers: [UUID: AnyCancellable] = [:]
+    private var usbObserver: AnyCancellable?
     /// Per saved device, kept across its bridges: a rebuilt one (edited endpoint, port found
     /// again) remembers what the old one learned.
     private var memories: [UUID: DeviceMemory] = [:]
@@ -217,6 +220,9 @@ final class AppCoordinator: ObservableObject {
                 }
             }
         }
+        usbObserver = usbSharing.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
 
         capture.onLog = { [weak self] m in
             self?.logStore.log(m)
@@ -326,6 +332,7 @@ final class AppCoordinator: ObservableObject {
         if now != externalBridges {
             externalBridges = now
         } // detail changes too (Probing…, errors)
+        usbSharing.refreshTerminal()
         listSaved()
         // Nothing else tells the user: over the mesh VPN everything still works,
         // so a blocked local network only shows up as the device looking away.
@@ -477,6 +484,12 @@ final class AppCoordinator: ObservableObject {
             where all.contains(s)
         {
             return s
+        }
+        if let share = usbSharing.now {
+            return share.connected ? .ready : .waiting
+        }
+        if usbSharing.starting {
+            return .starting
         }
         return .off
     }
@@ -952,6 +965,20 @@ final class AppCoordinator: ObservableObject {
             return external.wiredPeer
         }
         return profile(id)?.wiredPeer
+    }
+
+    /// The share of this device that runs on this Mac, if one does.
+    func share(of profile: DeviceProfile) -> USBShareNow? {
+        usbSharing.now.flatMap {
+            $0.shares(profile.udid) ? $0 : nil
+        }
+    }
+
+    /// As saved here, else as the device calls itself.
+    func name(of share: USBShareNow) -> String {
+        profiles.first(where: {
+            share.shares($0.udid)
+        })?.displayName ?? share.device ?? "USB device"
     }
 
     func macName(for peer: WiredPeer) -> String {
@@ -1780,6 +1807,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func shutdown() {
+        usbSharing.stop()
         capture.stop()
         stopOTA() // the serve entry would otherwise point at a dead port
         for bridge in bridges.values {
