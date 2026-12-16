@@ -106,6 +106,6 @@ session closed, not 30 seconds:
 - With the iPhone on the Xcode Mac's Wi-Fi, macOS used it there directly. `devicectl` listed it
   once, the bridge stayed at "Waiting for device", and `up -d` ended with exit status 1.
 - When its Wi-Fi was then turned off, the bridge stayed at "Connecting…" for at least 35 seconds, until
-  it was started again.
+  it was started again. In another run it stayed there for 43 seconds and then went to Ready by itself.
 
 Not run: Tailscale restarted during a share, and a share to a Mac on another network.
