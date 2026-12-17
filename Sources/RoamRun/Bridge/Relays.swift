@@ -30,6 +30,10 @@ final class Relay: @unchecked Sendable {
     let localPort: UInt16
     let remoteIP: String
     let remotePort: UInt16
+    private let wiredPeer: WiredPeer?
+    private let wiredPort: UInt16
+    /// What a USB share is asked for (internal for tests).
+    let udid: String?
     /// Number of connections that actually reached the iPhone (called off-main).
     let onOpenCountChange: ((Int) -> Void)?
     /// The listener died after it was up; called once, off-main. Without it nothing
@@ -165,6 +169,7 @@ final class Relay: @unchecked Sendable {
     /// `clock`: what the last-byte times are kept in.
     init(localIP: String, localPort: UInt16, remoteIP: String, remotePort: UInt16, spare: Bool = false,
          accept: Accept = .ownAddress, cap: Int = Relay.maxConnections,
+         wiredPeer: WiredPeer? = nil, wiredPort: UInt16 = WiredPeer.port, udid: String? = nil,
          clock: @escaping @Sendable () -> UInt64 = {
              Relay.continuousNow()
          },
@@ -182,6 +187,9 @@ final class Relay: @unchecked Sendable {
         self.localPort = localPort
         self.remoteIP = remoteIP
         self.remotePort = remotePort
+        self.wiredPeer = wiredPeer
+        self.wiredPort = wiredPort
+        self.udid = udid
     }
 
     /// A relay dropped without stop() would keep its pairs in the process-wide count.
@@ -387,7 +395,8 @@ final class Relay: @unchecked Sendable {
             inbound.cancel()
             return
         }
-        guard let rport = NWEndpoint.Port(rawValue: remotePort) else { inbound.cancel()
+        guard let rport = NWEndpoint.Port(rawValue: wiredPeer == nil ? remotePort : wiredPort)
+        else { inbound.cancel()
             return
         }
         let (hold, quiet) = lock.withLock { () -> (Bool, Bool) in
@@ -409,7 +418,7 @@ final class Relay: @unchecked Sendable {
             return
         }
         let outbound = NWConnection(
-            host: NWEndpoint.Host(remoteIP),
+            host: NWEndpoint.Host(wiredPeer?.host ?? remoteIP),
             port: rport,
             using: DirectTCP.parameters(keepalive: true)
         )
@@ -437,24 +446,55 @@ final class Relay: @unchecked Sendable {
         // However the end of a dial shows — the connection's state, or a read or a send on it that
         // fails first, as they do with bytes already queued for a device that then refuses —
         // a refusal is one: noted for the hold, and said once for a run of them.
-        let failed: @Sendable (NWError, String) -> Void = { [weak self] e, how in
-            guard Self.isRefusal(e) else { finish("\(how)\(e.localizedDescription)")
-                return
-            }
+        let refused: @Sendable (String) -> Void = { [weak self] what in
             guard stats.refusedOnce() else { return }
             let first = self?.upstreamRefused() ?? true
             let held = self?
                 .spare == false ? " — dialing it at most every \(Int(Self.upstreamHold))s until it answers" : ""
-            finish(first ? "upstream \(e.localizedDescription)\(held)" : nil)
+            finish(first ? "\(what)\(held)" : nil)
+        }
+        let failed: @Sendable (NWError, String) -> Void = { e, how in
+            guard Self.isRefusal(e) else { finish("\(how)\(e.localizedDescription)")
+                return
+            }
+            refused("upstream \(e.localizedDescription)")
         }
         // Upstream refused/unreachable: drop the local side too, otherwise
         // remotepairingd sits on an accepted socket that leads nowhere.
         outbound.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:
-                self?.upstreamAnswered()
-                if self?.markEstablished(inbound) == true {
-                    self?.onPair?(.opened(from: source))
+                guard let self else { finish("relay ended")
+                    return
+                }
+                let begin: @Sendable (Bool) -> Void = { [weak self] ok in
+                    // The share is up without the device: a refusal, held like the device's own.
+                    guard ok else { refused("USB relay handshake failed")
+                        return
+                    }
+                    guard let self else { finish("relay ended")
+                        return
+                    }
+                    self.upstreamAnswered()
+                    if self.markEstablished(inbound) {
+                        self.onPair?(.opened(from: source))
+                    }
+                    if self.wiredPeer != nil {
+                        self.pump(from: inbound, to: outbound, stats: stats, isUp: true, finish: finish, failed: failed)
+                        self.pump(
+                            from: outbound,
+                            to: inbound,
+                            stats: stats,
+                            isUp: false,
+                            finish: finish,
+                            failed: failed
+                        )
+                    }
+                }
+                if self.wiredPeer != nil {
+                    WiredPeer.negotiate(outbound, udid: self.udid ?? "", port: port, completion: begin)
+                } else {
+                    begin(true)
                 }
             case .waiting(let e), .failed(let e): failed(e, "upstream ")
             default: break
@@ -469,11 +509,16 @@ final class Relay: @unchecked Sendable {
         }
         inbound.start(queue: .global(qos: .utility))
         outbound.start(queue: .global(qos: .utility))
+        let destination = wiredPeer.map {
+            "USB via \($0.host), device port \(remotePort)"
+        } ?? "\(remoteIP):\(remotePort)"
         if !quiet {
-            relayLog.log("tcp relay open :\(self.localPort) -> \(self.remoteIP):\(self.remotePort)")
+            relayLog.log("tcp relay open :\(self.localPort) -> \(destination)")
         }
-        pump(from: inbound, to: outbound, stats: stats, isUp: true, finish: finish, failed: failed)
-        pump(from: outbound, to: inbound, stats: stats, isUp: false, finish: finish, failed: failed)
+        if wiredPeer == nil {
+            pump(from: inbound, to: outbound, stats: stats, isUp: true, finish: finish, failed: failed)
+            pump(from: outbound, to: inbound, stats: stats, isUp: false, finish: finish, failed: failed)
+        }
     }
 
     static func isRefusal(_ error: NWError) -> Bool {

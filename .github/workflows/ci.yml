@@ -23,6 +23,8 @@ on:
       - docs/install.ja.md
       - docs/troubleshooting.md
       - docs/troubleshooting.ja.md
+      - docs/usb.md
+      - docs/usb.ja.md
       - skills/**
   pull_request:
     paths:   # the same as push's
@@ -42,6 +44,8 @@ on:
       - docs/install.ja.md
       - docs/troubleshooting.md
       - docs/troubleshooting.ja.md
+      - docs/usb.md
+      - docs/usb.ja.md
       - skills/**
   schedule:
     - cron: "17 3 * * 1"   # Mondays: an advisory published since is seen without a push

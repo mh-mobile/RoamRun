@@ -75,8 +75,13 @@ extension CLI {
 
     /// `up -d`: re-launch ourselves in a new session with output going to a
     /// log file, wait until the bridge settles, then hand the prompt back.
-    static func detach(_ profile: DeviceProfile, verbose: Bool) -> Never {
+    static func detach(_ profile: DeviceProfile, verbose: Bool, wiredPeer: WiredPeer? = nil) -> Never {
         if StatusFile.otherOwner(of: profile.id) != nil, let e = StatusFile.read()[profile.id] {
+            if let wiredPeer, e.wiredPeer != wiredPeer {
+                stop(
+                    "A bridge already runs through a different route. Run roamrun down \(commandName(profile)) before selecting --via."
+                )
+            }
             alreadyBridged(profile, e)
         }
         // Two started together both found nobody, and the second rotated the first's log away
@@ -98,6 +103,9 @@ extension CLI {
         let child = Process()
         child.executableURL = Bundle.main.executableURL?.resolvingSymlinksInPath()
         child.arguments = ["up", profile.id.uuidString, detachedFlag] + (verbose ? ["-v"] : [])
+            + (wiredPeer.map {
+                ["--via", $0.host]
+            } ?? [])
         child.standardInput = FileHandle.nullDevice
         child.standardOutput = log
         child.standardError = log
@@ -226,8 +234,13 @@ extension CLI {
         close(fresh)
     }
 
-    static func up(_ profile: DeviceProfile, verbose: Bool, detachedChild: Bool = false) {
+    static func up(_ profile: DeviceProfile, verbose: Bool, detachedChild: Bool = false, wiredPeer: WiredPeer? = nil) {
         if StatusFile.otherOwner(of: profile.id) != nil, let e = StatusFile.read()[profile.id] {
+            if let wiredPeer, e.wiredPeer != wiredPeer {
+                stop(
+                    "A bridge already runs through a different route. Run roamrun down \(commandName(profile)) before selecting --via."
+                )
+            }
             alreadyBridged(profile, e)
         }
         refuseSecondUp(profile)
@@ -241,7 +254,7 @@ extension CLI {
                 rotateLog(at: log)
             }
         }
-        let bridge = ProxyBridge(profile: profile)
+        let bridge = ProxyBridge(profile: profile, wiredPeer: wiredPeer)
         self.bridge = bridge
         bridge.onLog = { m in
             if verbose {
@@ -370,7 +383,7 @@ extension CLI {
             [$0]
         } ?? [])
 
-        print("Bridging \(profile.displayName) over \(profile.providerIP)…")
+        print("Bridging \(profile.displayName) over \(wiredPeer.map { "USB via " + $0.host } ?? profile.providerIP)…")
         bridge.requestStart(.manual)
     }
 }

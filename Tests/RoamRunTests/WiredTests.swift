@@ -1,0 +1,534 @@
+import Foundation
+import Network
+import os
+import Testing
+@testable import RoamRun
+
+private let wiredUDID = "00008150-0000000000000001"
+
+@Test func wiredRequestsCannotSelectAnotherDeviceOrLowPort() throws {
+    let request = try #require(WiredRequest(udid: wiredUDID, port: 50001).encoded)
+    let header = Data(request.prefix(WiredRequest.headerSize))
+    let body = Data(request.dropFirst(WiredRequest.headerSize))
+    #expect(WiredRequest.decode(header: header, body: body, expectedUDID: wiredUDID)?.port == 50001)
+    #expect(WiredRequest.decode(header: header, body: body, expectedUDID: "00008150-0000000000000002") == nil)
+    #expect(WiredRequest.decode(header: header, body: body.dropLast(), expectedUDID: wiredUDID) == nil)
+    #expect(WiredRequest(udid: wiredUDID, port: 22).encoded == nil)
+    #expect(WiredRequest(udid: "../../pair-record", port: 50001).encoded == nil)
+    #expect(WiredRequest(udid: "----------------", port: 50001).encoded == nil)
+    var oversized = header
+    oversized[8] = 255
+    #expect(WiredRequest.bodySize(oversized) == nil)
+    var futureVersion = header
+    futureVersion[5] = 2
+    #expect(WiredRequest.bodySize(futureVersion) == nil)
+}
+
+@Test func theShareSaysWhichDeviceItServesAndItsPairingPort() throws {
+    #expect(WiredRequest.query.count == WiredRequest.headerSize)
+    #expect(WiredRequest.bodySize(WiredRequest.query) == nil) // never taken for a relay request
+    let answer = try #require(WiredRequest.answer(wiredUDID, pairingPort: 49152))
+    #expect(WiredRequest.answered(answer) == WiredAnswer(udid: wiredUDID, pairingPort: 49152))
+    #expect(WiredRequest.answered(answer.dropLast()) == nil)
+    let unknown = try #require(WiredRequest.answer(wiredUDID, pairingPort: nil))
+    #expect(WiredRequest.answered(unknown) == WiredAnswer(udid: wiredUDID, pairingPort: nil))
+    #expect(WiredRequest.answer("../../pair-record", pairingPort: 49152) == nil)
+    #expect(WiredRequest.answered(Data([17]) + Data("../../pair-record".utf8) + Data([192, 0])) == nil)
+}
+
+/// Only the RemotePairing port the device advertises on USB, and tunnel ports while a pairing
+/// session is open or just closed. Lockdown, RemoteServiceDiscovery and low ports never.
+@Test func theShareRoutesOnlyPairingAndTunnelPorts() {
+    let now = Date()
+    func route(_ port: UInt16, pairing: UInt16? = 49152, open: Bool = false, closed: TimeInterval? = nil)
+        -> WiredRule.Route
+    {
+        WiredRule.route(port, pairingPort: pairing, pairingOpen: open,
+                        pairingClosedAt: closed.map {
+                            now.addingTimeInterval(-$0)
+                        }, now: now)
+    }
+    #expect(route(49152) == .pairing)
+    for port: UInt16 in [62078, 58783, 22, 1, 49151] {
+        guard case .refused = route(port, open: true) else { Issue.record("port \(port) was routed")
+            continue
+        }
+    }
+    guard case .refused = route(62078, pairing: 62078) else { Issue.record("62078 as the pairing port")
+        return
+    }
+    guard case .refused = route(49152, pairing: nil) else { Issue.record("routed before the port was known")
+        return
+    }
+    #expect(route(55001, open: true) == .tunnel)
+    #expect(route(55001, closed: WiredRule.tunnelGrace - 1) == .tunnel)
+    guard case .refused = route(55001, closed: WiredRule.tunnelGrace) else { Issue.record("tunnel after grace")
+        return
+    }
+    guard case .refused = route(55001) else { Issue.record("tunnel without pairing")
+        return
+    }
+}
+
+/// The address first, then whose it is on Tailscale; refused when Tailscale can't say.
+@Test func theShareAdmitsTheAllowedMacByAddressAndIdentity() {
+    let asked = OSAllocatedUnfairLock<[String]>(initialState: [])
+    func admit(_ ip: String?, owner: String?) -> WiredRule.Admission {
+        WiredRule.admit(from: ip, allowedIP: "100.64.0.2", allowedID: "nMac", owner: { ip in
+            asked.withLock {
+                $0.append(ip)
+            }
+            return owner
+        })
+    }
+    #expect(admit("100.64.0.2", owner: "nMac") == .admitted)
+    guard case .refused = admit("100.64.0.2", owner: "nOther") else { Issue.record("another machine admitted")
+        return
+    }
+    guard case .refused = admit("100.64.0.2", owner: nil) else { Issue.record("admitted without whois")
+        return
+    }
+    #expect(asked.withLock {
+        $0
+    } == ["100.64.0.2", "100.64.0.2", "100.64.0.2"])
+    guard case .refused = admit("100.64.0.3", owner: "nMac") else { Issue.record("another address admitted")
+        return
+    }
+    guard case .refused = admit(nil, owner: "nMac") else { Issue.record("no address admitted")
+        return
+    }
+    #expect(asked.withLock {
+        $0.count
+    } == 3) // a stranger's address costs no question to Tailscale
+}
+
+/// `--via` and `--allow` take a Tailscale name or IPv4 that names one machine with an IPv4.
+@Test func aTailnetPeerIsOneMachineByNameOrAddress() {
+    var studio = MeshDevice(id: "nStudio", name: "mac-studio", os: "macOS", ips: ["100.64.0.2", "fd7a::2"],
+                            online: true)
+    studio.dnsName = "mac-studio.example.ts.net"
+    let book = MeshDevice(id: "nBook", name: "macbook", os: "macOS", ips: ["100.64.0.3"], online: true)
+    let twin = MeshDevice(id: "nTwin", name: "MacBook", os: "macOS", ips: ["100.64.0.4"], online: true)
+    #expect(CLI.tailnetPeer("mac-studio", in: [studio, book])?.id == "nStudio")
+    #expect(CLI.tailnetPeer("Mac-Studio.example.ts.net", in: [studio, book])?.id == "nStudio")
+    #expect(CLI.tailnetPeer("100.64.0.3", in: [studio, book])?.id == "nBook")
+    #expect(CLI.tailnetPeer("macbook", in: [studio, book, twin]) == nil) // two by that name
+    #expect(CLI.tailnetPeer("nowhere", in: [studio, book]) == nil)
+    let v6only = MeshDevice(id: "nV6", name: "v6", os: "macOS", ips: ["fd7a::9"], online: true)
+    #expect(CLI.tailnetPeer("v6", in: [v6only]) == nil)
+}
+
+/// Where these tests listen: a port from `band`, not whichever macOS hands out. One that was lately
+/// a client's port in this process (the relay tests') is dialed from that connection's local port,
+/// and fails ("Address already in use") for some seconds.
+private func usbTestEndpoint(in band: ClosedRange<UInt16>) -> NWEndpoint {
+    .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: freeBase(in: band, count: 1))!)
+}
+
+extension TimingSensitive {
+    /// The share's own session, over sockets on this Mac. The session is made here for whoever
+    /// connects: WiredShare's admission, which lets in the allowed Mac alone and only on a
+    /// Tailscale address, isn't run (it is tested on its own).
+    @Suite(.serialized) struct USBShareOnLocalhost {
+        /// A listener on 127.0.0.1 handing each connection to a session for `udid`, whose device
+        /// is at `device`; the port, and how many ended. `route`: the share's rule, by default
+        /// with RemotePairing on 49152 and no pairing session open.
+        private func share(
+            of udid: String,
+            device: String = "fe80::5%lo0",
+            route: @escaping @Sendable (UInt16) -> WiredRule.Route = {
+                WiredRule.route($0, pairingPort: 49152, pairingOpen: false, pairingClosedAt: nil, now: .now)
+            }
+        ) async throws -> (NWListener, UInt16, Counter) {
+            try await share(of: udid, device: device, accepted: Counter(), route: route)
+        }
+
+        /// As above, counting the connections the listener took in `accepted`.
+        private func share(
+            of udid: String,
+            device: String = "fe80::5%lo0",
+            accepted: Counter,
+            route: @escaping @Sendable (UInt16) -> WiredRule.Route = {
+                WiredRule.route($0, pairingPort: 49152, pairingOpen: false, pairingClosedAt: nil, now: .now)
+            }
+        ) async throws -> (NWListener, UInt16, Counter) {
+            // On 127.0.0.1, where the asker dials: bound to any address, a relay test's listener on
+            // 127.0.0.1 at the same port would take the connection.
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = usbTestEndpoint(in: 12000 ... 17999)
+            let listener = try NWListener(using: parameters)
+            let queue = DispatchQueue(label: "roamrun.test.usb-share"), ended = Counter()
+            // Kept as the share keeps them: a session nobody holds is gone before it reads a byte.
+            let sessions = OSAllocatedUnfairLock<[WiredSession]>(initialState: [])
+            listener.newConnectionHandler = { connection in
+                accepted.bump()
+                let session = WiredSession(connection, endpoint: USBEndpoint(udid: udid, address: device),
+                                           queue: queue, pairingPort: {
+                                               49152
+                                           }, route: route) { _ in
+                    ended.bump()
+                }
+                sessions.withLock {
+                    $0.append(session)
+                }
+                session.start()
+            }
+            let port = await withCheckedContinuation { (continuation: CheckedContinuation<UInt16, Never>) in
+                let once = OnceBox()
+                listener.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        once.run {
+                            continuation.resume(returning: listener.port?.rawValue ?? 0)
+                        }
+                    case .failed, .waiting, .cancelled:
+                        once.run {
+                            continuation.resume(returning: 0)
+                        }
+                    default: break
+                    }
+                }
+                listener.start(queue: queue)
+            }
+            return (listener, try #require(port == 0 ? nil : port), ended)
+        }
+
+        @Test func theSessionAnswersTheQueryWithItsDeviceAndEnds() async throws {
+            let accepted = Counter()
+            let (listener, port, ended) = try await share(of: wiredUDID, accepted: accepted)
+            defer { listener.cancel() }
+            let peer = WiredPeer(host: "127.0.0.1")
+            let answer = WiredAnswer(udid: wiredUDID, pairingPort: 49152)
+            // Where it stopped, if it did: whether the listener took the connection, and its state.
+            func state() -> Comment {
+                "accepted \(accepted.value), ended \(ended.value), listener \(listener.state)"
+            }
+            #expect(await peer.ask(port: port) == answer, state())
+            #expect(try await eventually {
+                ended.value == 1
+            }, state()) // the asking side closed: nothing is left open
+            #expect(await peer.ask(port: port) == answer, state()) // each query is its own session
+        }
+
+        @Test func aSessionWithoutAUsableUDIDAnswersNothing() async throws {
+            let (listener, port, ended) = try await share(of: "../../pair-record")
+            defer { listener.cancel() }
+            let began = Date()
+            #expect(await WiredPeer(host: "127.0.0.1").ask(port: port) == nil)
+            #expect(Date().timeIntervalSince(began) < 5) // closed by the session, not the asker's 6 s limit
+            #expect(ended.value == 1)
+        }
+
+        @Test func noShareListeningAnswersNothing() async throws {
+            let (listener, port, _) = try await share(of: wiredUDID)
+            listener.cancel()
+            #expect(try await eventually {
+                listener.state == .cancelled
+            })
+            #expect(await WiredPeer(host: "127.0.0.1").ask(port: port) == nil)
+        }
+
+        /// A session asks the share's rule before it dials the device: refused, it ends without
+        /// its yes byte and the device sees nothing; routed, the device is dialed. (The ports the
+        /// rule refuses, lockdown and RemoteServiceDiscovery among them, are tested on the rule.)
+        @Test func aSessionDialsTheDeviceOnlyWhenTheRuleRoutesThePort() async throws {
+            let echo = try await EchoListener.start()
+            defer { echo.listener.cancel() }
+            let pairingOpen = OSAllocatedUnfairLock(initialState: false)
+            let (listener, port, ended) = try await share(of: wiredUDID, device: "127.0.0.1") { asked in
+                WiredRule.route(asked, pairingPort: 49152, pairingOpen: pairingOpen.withLock {
+                    $0
+                }, pairingClosedAt: nil, now: .now)
+            }
+            defer { listener.cancel() }
+            let peer = WiredPeer(host: "127.0.0.1")
+            let began = Date()
+            #expect(await peer.check(udid: wiredUDID, port: echo.port, sharePort: port) == false)
+            #expect(Date().timeIntervalSince(began) < 5) // closed by the session, not the asker's limit
+            #expect(try await eventually {
+                ended.value == 1
+            })
+            #expect(echo.accepted.value == 0)
+            for never: UInt16 in [62078, 58783] {
+                #expect(await peer.check(udid: wiredUDID, port: never, sharePort: port) == false)
+            }
+            pairingOpen.withLock {
+                $0 = true
+            }
+            #expect(await peer.check(udid: wiredUDID, port: echo.port, sharePort: port))
+            #expect(try await eventually {
+                echo.accepted.value == 1
+            })
+        }
+
+        /// A routed session says yes, then carries bytes both ways to the device's port.
+        @Test func aSessionRelaysBytesToTheDevicePort() async throws {
+            let echo = try await EchoListener.start()
+            defer { echo.listener.cancel() }
+            let (listener, port, _) = try await share(of: wiredUDID, device: "127.0.0.1") { _ in
+                .tunnel
+            }
+            defer { listener.cancel() }
+            let request = try #require(WiredRequest(udid: wiredUDID, port: echo.port).encoded)
+            let reply = try await roundTrip(port: port, sending: [request, Data("ping".utf8)], expecting: 5)
+            #expect(reply == Data([0]) + Data("ping".utf8))
+        }
+    }
+}
+
+/// A TCP listener on 127.0.0.1 sending back whatever it is sent.
+private struct EchoListener {
+    let listener: NWListener
+    let port: UInt16
+    let accepted: Counter
+
+    static func start() async throws -> EchoListener {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = usbTestEndpoint(in: 64000 ... 65400)
+        let listener = try NWListener(using: parameters)
+        let queue = DispatchQueue(label: "roamrun.test.echo"), accepted = Counter()
+        listener.newConnectionHandler = { connection in
+            accepted.bump()
+            connection.start(queue: queue)
+            @Sendable func echo() {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
+                    guard error == nil, let data, !data.isEmpty else { connection.cancel()
+                        return
+                    }
+                    connection.send(content: data, completion: .contentProcessed { _ in
+                        if !complete {
+                            echo()
+                        }
+                    })
+                }
+            }
+            echo()
+        }
+        let port = await withCheckedContinuation { (continuation: CheckedContinuation<UInt16, Never>) in
+            let once = OnceBox()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    once.run {
+                        continuation.resume(returning: listener.port?.rawValue ?? 0)
+                    }
+                case .failed, .waiting, .cancelled:
+                    once.run {
+                        continuation.resume(returning: 0)
+                    }
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+        }
+        // 49152 and up: what a request may name.
+        return .init(listener: listener, port: try #require(port >= 49152 ? port : nil), accepted: accepted)
+    }
+}
+
+/// Sends `chunks` in order to 127.0.0.1:`port` and returns the first `expecting` bytes back.
+private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: Int) async throws -> Data? {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+        let connection = NWConnection(host: "127.0.0.1", port: .init(rawValue: port)!, using: .tcp)
+        let once = OnceBox()
+        let buffer = OSAllocatedUnfairLock<Data>(initialState: Data())
+        let finish: @Sendable (Data?) -> Void = { data in
+            once.run {
+                connection.cancel()
+                continuation.resume(returning: data)
+            }
+        }
+        @Sendable func read() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, error in
+                guard error == nil, let data, !data.isEmpty else { finish(nil)
+                    return
+                }
+                let all = buffer.withLock {
+                    $0.append(data)
+                    return $0
+                }
+                if all.count >= count {
+                    finish(all)
+                } else {
+                    read()
+                }
+            }
+        }
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                for chunk in chunks {
+                    connection.send(content: chunk, completion: .idempotent)
+                }
+                read()
+            case .failed, .cancelled: finish(nil)
+            default: break
+            }
+        }
+        connection.start(queue: .global())
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
+            finish(nil)
+        }
+    }
+}
+
+/// A bridge over USB is checked through its share, with or without a UDID: never on the VPN.
+@Test func doctorChecksAUSBBridgeThroughItsShareOnly() {
+    let peer = WiredPeer(host: "100.64.0.20")
+    func entry(_ state: BridgeStatus, udid: String?, peer: WiredPeer?) -> StatusFile.Entry {
+        .init(pid: 4242, cli: true, udid: udid, status: state.title, detail: "", ready: state == .ready,
+              tunnelPorts: [], updated: .now, state: state.rawValue, wiredPeer: peer)
+    }
+    #expect(CLI.doctorPath(entry(.waiting, udid: nil, peer: peer)) == .usb(peer)) // no UDID learned yet
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: peer)) == .usb(peer))
+    #expect(CLI.doctorPath(entry(.error, udid: nil, peer: peer)) == .usb(peer))
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: nil)) == .vpn)
+    #expect(CLI.doctorPath(entry(.local, udid: wiredUDID, peer: nil)) == .onThisWiFi)
+    #expect(CLI.doctorPath(nil) == .vpn)
+    // Checked with the share's own UDID, an answer is the shared device's: the line says so.
+    let known = CLI.usbLine(via: peer.host, port: 49152, open: true, shared: nil)
+    #expect(known == "USB via 100.64.0.20: RemotePairing port 49152 answers")
+    let shared = CLI.usbLine(via: peer.host, port: 49152, open: true, shared: wiredUDID)
+    #expect(shared.hasPrefix(known) && shared.contains("the device shared there") && shared.contains("not yet matched"))
+    #expect(CLI.usbLine(via: peer.host, port: 49152, open: false, shared: nil).hasSuffix("is unavailable"))
+}
+
+@Test func usbDiscoveryPinsIdentityInterfaceAndPeerAddress() {
+    let properties = """
+        UniqueDeviceID => \(wiredUDID)
+        InterfaceName => anri1
+    """
+    let rows = """
+    time,,interface,state,
+    16:00:00,tcp6 fe80::2%anri0.60000<->fe80::3%anri0.58783,anri0,Established,
+    16:00:00,tcp6 fe80::4%anri1.63317<->fe80::5%anri1.58783,anri1,Established,
+    16:00:00,tcp6 fe80::4%anri1.63318<->*.*,anri1,Listen,
+    """
+    #expect(USBEndpoint.parse(udid: wiredUDID, device: properties, connections: rows)?.address == "fe80::5%anri1")
+    #expect(USBEndpoint.parse(udid: "00008150-0000000000000002", device: properties, connections: rows) == nil)
+    #expect(USBEndpoint.parse(udid: wiredUDID, device: properties, connections: "") == nil)
+    let ambiguous = rows + "\n16:00:00,tcp6 fe80::4%anri1.63320<->fe80::6%anri1.58783,anri1,Established,"
+    #expect(USBEndpoint.parse(udid: wiredUDID, device: properties, connections: ambiguous) == nil)
+}
+
+@Test func usbSharingRequiresTailnetAddresses() {
+    #expect(WiredShare.isTailnetIPv4("100.64.0.1"))
+    #expect(WiredShare.isTailnetIPv4("100.127.255.254"))
+    for address in ["0.0.0.0", "127.0.0.1", "192.168.1.2", "100.63.255.255", "100.128.0.1", "::1", "example.com"] {
+        #expect(!WiredShare.isTailnetIPv4(address))
+    }
+}
+
+@Test func wiredCLIParsesTheHostIndependentlyOfTheDevice() throws {
+    let up = try CLI.parse(["up", "iPhone", "--via", "macbook-pro", "-d"]).get()
+    #expect(up.words == ["iPhone"] && up.values["--via"] == "macbook-pro" && up.flags.contains("-d"))
+    let share = try CLI.parse(["share", wiredUDID, "--allow", "mac-studio"]).get()
+    #expect(share.words == [wiredUDID] && share.values["--allow"] == "mac-studio")
+}
+
+@Test func usbDevicePickerExcludesMacsAndKeepsNamesWithSpaces() {
+    let properties = """
+        UniqueDeviceID => \(wiredUDID)
+        InterfaceName => anri1
+        ProductType => iPhone18,4
+        DeviceClass => iPhone
+        DeviceName => My Test iPhone
+    """
+    let connections = "16:00:00,tcp6 fe80::4%anri1.63317<->fe80::5%anri1.58783,anri1,Established,"
+    let phone = USBDevice.parse(properties, connections: connections)
+    #expect(phone?.name == "My Test iPhone")
+    #expect(phone?.id == wiredUDID)
+    #expect(USBDevice.parse(
+        properties.replacingOccurrences(of: "iPhone18,4", with: "Mac16,10"),
+        connections: connections
+    ) == nil)
+    #expect(USBDevice.parse(properties, connections: "") == nil)
+}
+
+/// One check that misses the device (a tool timing out) ends no session; the device at another
+/// address, or gone for several checks in a row, does. Nothing new is taken while it isn't seen.
+@Test func aMissedCheckKeepsUSBSessionsUntilTheDeviceMovesOrStaysGone() {
+    let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
+    let moved = USBEndpoint(udid: wiredUDID, address: "fe80::9%anri2")
+    var presence = USBPresence(there)
+    #expect(presence.note(there) == .init())
+    #expect(presence.note(nil) == .init(dropSessions: false, reported: true))
+    #expect(presence.accepting == nil)
+    #expect(presence.note(there) == .init(dropSessions: false, reported: true))
+    #expect(presence.accepting == there)
+    for miss in 1 ... USBPresence.missesBeforeDrop {
+        #expect(presence.note(nil) == .init(dropSessions: miss == USBPresence.missesBeforeDrop, reported: miss == 1))
+    }
+    #expect(presence.note(there) == .init(dropSessions: false, reported: true)) // already dropped
+    #expect(presence.note(moved) == .init(dropSessions: true, reported: true))
+    #expect(presence.accepting == moved)
+}
+
+/// The share's own check, on what its `discover` answers: never started, so nothing listens.
+@Test func aShareReportsTheDeviceUnseenAndSeenAgain() async {
+    let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
+    let answers = OSAllocatedUnfairLock<[USBEndpoint?]>(initialState: [there, nil, there])
+    let reports = OSAllocatedUnfairLock<[USBEndpoint?]>(initialState: [])
+    let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", allowedID: "nMac", endpoint: there,
+                           discover: {
+                               answers.withLock {
+                                   $0.removeFirst()
+                               }
+                           },
+                           findPairingPort: { _ in
+                               49152
+                           },
+                           owner: { _ in
+                               "nMac"
+                           },
+                           onEndpoint: { endpoint in
+                               reports.withLock {
+                                   $0.append(endpoint)
+                               }
+                           })
+    await share.check()
+    #expect(share.accepting == there)
+    await share.check()
+    #expect(share.accepting == nil)
+    await share.check()
+    #expect(share.accepting == there)
+    #expect(reports.withLock {
+        $0
+    } == [nil, there])
+}
+
+/// Over USB a closed control channel gets the same wait as any other before the link reads
+/// as waiting, and a tunnel the device answers on is never cellular or paused.
+@Test func aWiredLinkWaitsOutAClosedControlChannel() {
+    func next(_ link: Link, open: Bool = false, heard: Bool = false, gone: TimeInterval) -> Link {
+        Link.next(link, .init(controlOpen: open, heard: heard, controlGoneFor: gone, probe: nil,
+                              keepOnCellular: false, now: .now, wired: true))
+    }
+    #expect(next(.wifi, gone: Link.waitAfter - 1) == .wifi)
+    #expect(next(.wifi, gone: Link.waitAfter) == .waiting)
+    #expect(next(.waiting, gone: 0) == .waiting)
+    #expect(next(.waiting, open: true, gone: 0) == .wifi)
+    #expect(next(.wifi, heard: true, gone: 600) == .wifi)
+    #expect(next(.waiting, heard: true, gone: 600) == .wifi)
+}
+
+/// `vpnAddress` stays the device's own; the USB Mac has its key: a running bridge's route.
+@MainActor @Test func statusJSONNamesTheUSBMacBesideTheVPNAddress() throws {
+    var direct = inertProfile("Phone")
+    direct.udid = wiredUDID
+    func entry(_ peer: WiredPeer?) -> StatusFile.Entry {
+        .init(pid: 4242, cli: true, udid: wiredUDID, status: BridgeStatus.ready.title, detail: "", ready: true,
+              tunnelPorts: [], updated: .now, state: BridgeStatus.ready.rawValue, network: peer == nil ? "wifi" : "usb",
+              wiredPeer: peer)
+    }
+    func json(_ p: DeviceProfile, _ e: StatusFile.Entry?) throws -> [String: Any] {
+        try #require(try JSONSerialization
+            .jsonObject(with: JSONEncoder().encode(CLI.row(p, e, deep: false))) as? [String: Any])
+    }
+    let off = try json(direct, nil)
+    #expect(off["vpnAddress"] as? String == direct.providerIP && off["usbVia"] is NSNull)
+    let via = try json(direct, entry(WiredPeer(host: "100.64.0.30")))
+    #expect(via["vpnAddress"] as? String == direct.providerIP)
+    #expect(via["usbVia"] as? String == "100.64.0.30" && via["network"] as? String == "usb")
+    #expect(try json(direct, entry(nil))["usbVia"] is NSNull)
+}
