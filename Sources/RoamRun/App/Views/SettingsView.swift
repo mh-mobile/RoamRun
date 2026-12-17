@@ -11,6 +11,8 @@ struct SettingsView: View {
     @AppStorage(DeviceNetwork.keepOnCellularKey) private var keepOnCellular = false
     @AppStorage(UpdateCheck.automaticKey) private var checkForUpdates = false
     private let interfaces = InterfaceMonitor.ipv4Addresses()
+    /// Until measured, as high as the screen allows.
+    @State private var groupsHeight = CGFloat.infinity
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -20,118 +22,138 @@ struct SettingsView: View {
                 Text("RoamRun \(Bundle.main.versionText)").foregroundStyle(.secondary).textSelection(.enabled)
             }
 
-            GroupBox("Tailscale CLI") {
-                VStack(alignment: .leading, spacing: 8) {
-                    TextField("Auto-detect", text: $cliPath)
-                        .textFieldStyle(.roundedBorder)
-                    Text(
-                        "Leave empty to find it automatically (Tailscale.app, Homebrew, /usr/local/bin). Set a path only if you installed the CLI elsewhere."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            GroupBox("Network") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Picker("Interface", selection: $networkInterface) {
-                        Text("Automatic (\(InterfaceMonitor.pickLAN(chosen: nil, available: Set(interfaces.keys))))")
-                            .tag("")
-                        // Also a chosen one that's gone now (e.g. an unplugged adapter), so the choice stays visible.
-                        ForEach(Set(interfaces.keys.filter {
-                            $0.hasPrefix("en")
-                        } + (networkInterface.isEmpty ? [] : [networkInterface])).sorted(), id: \.self) { name in
-                            Text("\(name) — \(interfaces[name] ?? "not connected")").tag(name)
+            // A sheet doesn't shrink to fit the screen: on a short one (768 pt in a VM) its heading and Done went off it.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    GroupBox("Tailscale CLI") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Auto-detect", text: $cliPath)
+                                .textFieldStyle(.roundedBorder)
+                            Text(
+                                "Leave empty to find it automatically (Tailscale.app, Homebrew, /usr/local/bin). Set a path only if you installed the CLI elsewhere."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         }
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .onChange(of: networkInterface) { _ in
-                        coordinator.lanInterfaceChanged()
-                    }
-                    Text(
-                        "Where the bridge listens: the network Xcode looks for devices on. Automatic uses en0 (Wi‑Fi on most Macs) when it's connected."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    Toggle("Keep debugging on cellular", isOn: $keepOnCellular)
-                    Text(
-                        "When a device that is Ready for Xcode leaves Wi‑Fi, keep the session Xcode already has instead of closing it (not from On this Wi‑Fi: that session doesn't go through RoamRun). Every Run then uses the device's cellular data. A new session still needs Wi‑Fi."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
 
-            GroupBox("General") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Open at login", isOn: $coordinator.launchAtLogin)
-                    if let problem = coordinator.loginItemProblem {
-                        Text(problem).font(.caption).foregroundStyle(.red)
-                    }
-                    Text("Keeps bridges you left on running in the menu bar after a restart.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Toggle("Check for updates automatically", isOn: $checkForUpdates)
-                        .onChange(of: checkForUpdates) { _ in
-                            UpdateChecker.shared.checkIfDue()
+                    GroupBox("Network") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Picker("Interface", selection: $networkInterface) {
+                                Text(
+                                    "Automatic (\(InterfaceMonitor.pickLAN(chosen: nil, available: Set(interfaces.keys))))"
+                                )
+                                .tag("")
+                                // Also a chosen one that's gone now (e.g. an unplugged adapter), so the choice stays visible.
+                                ForEach(Set(interfaces.keys.filter {
+                                    $0.hasPrefix("en")
+                                } + (networkInterface.isEmpty ? [] : [networkInterface])).sorted(),
+                                id: \.self) { name in
+                                    Text("\(name) — \(interfaces[name] ?? "not connected")").tag(name)
+                                }
+                            }
+                            .onChange(of: networkInterface) { _ in
+                                coordinator.lanInterfaceChanged()
+                            }
+                            Text(
+                                "Where the bridge listens: the network Xcode looks for devices on. Automatic uses en0 (Wi‑Fi on most Macs) when it's connected."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            Toggle("Keep debugging on cellular", isOn: $keepOnCellular)
+                            Text(
+                                "When a device that is Ready for Xcode leaves Wi‑Fi, keep the session Xcode already has instead of closing it (not from On this Wi‑Fi: that session doesn't go through RoamRun). Every Run then uses the device's cellular data. A new session still needs Wi‑Fi."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         }
-                    Text(
-                        "At most once a day, ask GitHub for the newest release (GitHub sees this Mac's IP address; nothing about you or your devices is sent). Off: RoamRun asks only when you choose Check for Updates… in the menu or run `roamrun version --check`. It downloads nothing."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
 
-            GroupBox("Command line tool") {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(cliStatusText).foregroundStyle(.secondary)
-                        Spacer()
-                        Button(cliState == .notInstalled ? "Install…" : "Reinstall") {
-                            do { try CLIInstaller.install()
-                                cliError = nil
-                            } catch { cliError = error.localizedDescription }
-                            cliState = CLIInstaller.state
+                    GroupBox("General") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle("Open at login", isOn: $coordinator.launchAtLogin)
+                            if let problem = coordinator.loginItemProblem {
+                                Text(problem).font(.caption).foregroundStyle(.red)
+                            }
+                            Text("Keeps bridges you left on running in the menu bar after a restart.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Toggle("Check for updates automatically", isOn: $checkForUpdates)
+                                .onChange(of: checkForUpdates) { _ in
+                                    UpdateChecker.shared.checkIfDue()
+                                }
+                            Text(
+                                "At most once a day, ask GitHub for the newest release (GitHub sees this Mac's IP address; nothing about you or your devices is sent). Off: RoamRun asks only when you choose Check for Updates… in the menu or run `roamrun version --check`. It downloads nothing."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         }
-                        .disabled(cliState == .installed || cliState == .blockedByFile)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if let cliError {
-                        Text(cliError).font(.caption).foregroundStyle(.red)
-                    }
-                    Text(
-                        "Run bridges from Terminal or over SSH: `roamrun up <name>`, `roamrun status`, `roamrun devices`."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
 
-            GroupBox("Troubleshooting") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Button("Clean Up Leftover Helpers") {
-                        coordinator.cleanUpLeftoverHelpers()
+                    GroupBox("Command line tool") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(cliStatusText).foregroundStyle(.secondary)
+                                Spacer()
+                                Button(cliState == .notInstalled ? "Install…" : "Reinstall") {
+                                    do { try CLIInstaller.install()
+                                        cliError = nil
+                                    } catch { cliError = error.localizedDescription }
+                                    cliState = CLIInstaller.state
+                                }
+                                .disabled(cliState == .installed || cliState == .blockedByFile)
+                            }
+                            if let cliError {
+                                Text(cliError).font(.caption).foregroundStyle(.red)
+                            }
+                            Text(
+                                "Run bridges from Terminal or over SSH: `roamrun up <name>`, `roamrun status`, `roamrun devices`."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Text("Stops dns-sd / log processes left behind by a crash.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    RecentMessages(log: coordinator.logStore)
+
+                    GroupBox("Troubleshooting") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button("Clean Up Leftover Helpers") {
+                                coordinator.cleanUpLeftoverHelpers()
+                            }
+                            Text("Stops dns-sd / log processes left behind by a crash.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            RecentMessages(log: coordinator.logStore)
+                        }
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // Measured in here: a preference read outside the ScrollView stayed 0.
+                .background(GeometryReader { g in
+                    Color.clear
+                        .onAppear {
+                            groupsHeight = g.size.height
+                        }
+                        .onChange(of: g.size.height) {
+                            groupsHeight = $0
+                        }
+                })
             }
+            // 220 pt: the title bar, heading, Done row and padding, guessed.
+            .frame(height: min(groupsHeight, (NSScreen.main?.visibleFrame.height ?? 768) - 220))
 
             HStack {
                 // Of the crates device control is built from, carried in the app.
