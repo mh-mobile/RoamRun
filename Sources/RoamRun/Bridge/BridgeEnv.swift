@@ -36,6 +36,20 @@ struct BridgeEnv: Sendable {
         await ReachabilityProbe.checkTCP(host: $0, port: $1)
     }
 
+    var checkWiredTCP: @Sendable (WiredPeer, String, UInt16) async -> Bool = {
+        await $0.check(udid: $1, port: $2)
+    }
+
+    /// Which device the share serves, for a bridge without a UDID.
+    var askWiredUDID: @Sendable (WiredPeer) async -> String? = {
+        await $0.ask()?.udid
+    }
+
+    /// The share's whole answer, for the RemotePairing port it finds on USB.
+    var askWiredShare: @Sendable (WiredPeer) async -> WiredAnswer? = {
+        await $0.ask()
+    }
+
     var findRemotePairingPort: @Sendable (_ host: String) async -> ReachabilityProbe.PortScan = {
         await ReachabilityProbe.findRemotePairingPort(host: $0)
     }

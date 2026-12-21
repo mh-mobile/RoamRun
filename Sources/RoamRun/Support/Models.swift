@@ -49,6 +49,10 @@ struct MeshDevice: Identifiable, Hashable {
         })
     }
 
+    var isMac: Bool {
+        ["macos", "darwin", "mac"].contains(os.lowercased())
+    }
+
     /// The device chosen once another host is picked: a choice made for the user follows the
     /// host — to no device where that host has none — and one they made stays.
     static func follow(chosen: String?, auto: String?, match: String?) -> (chosen: String?, auto: String?) {
@@ -101,6 +105,8 @@ struct DeviceProfile: Identifiable, Codable, Equatable {
     var udid: String?
     /// devicectl's deviceType ("iPhone", "iPad", "realityDevice", "appleTV"), learned by UDID.
     var deviceType: String?
+    /// The Mac sharing this device over USB; nil uses the device's own VPN.
+    var wiredPeer: WiredPeer? = nil
 
     var symbol: String {
         Self.symbol(for: deviceType)
@@ -137,13 +143,17 @@ enum BridgeState: Equatable {
     }
 }
 
-/// Which network a bridged device is on, as far as the bridge can tell: Wi‑Fi while
-/// it answers RemotePairing, cellular when only a tunnel set up before still runs.
+/// USB when explicitly selected; otherwise Wi‑Fi while RemotePairing answers,
+/// or cellular when only a previously established tunnel still runs.
 enum DeviceNetwork: String, Codable {
-    case wifi, cellular
+    case wifi, cellular, usb
 
     var title: String {
-        self == .wifi ? "Wi‑Fi" : "Cellular"
+        switch self {
+        case .wifi: return "Wi‑Fi"
+        case .cellular: return "Cellular"
+        case .usb: return "USB"
+        }
     }
 
     /// Off unless the user turned it on: over cellular every Run is paid for.
@@ -181,6 +191,8 @@ enum Link: Equatable {
         var probe: Probe?
         var keepOnCellular: Bool
         var now: Date
+        /// USB through another Mac: there or gone, with no cellular to tell apart.
+        var wired = false
     }
 
     /// A control channel gone this long, with nothing from the device, means it's gone:
@@ -190,6 +202,9 @@ enum Link: Equatable {
     static func next(_ link: Link, _ i: Inputs) -> Link {
         if i.controlOpen {
             return .wifi
+        }
+        if i.wired {
+            return i.heard ? .wifi : i.controlGoneFor >= waitAfter ? .waiting : link
         }
         if case .paused = link {
             return link
@@ -257,7 +272,7 @@ enum BridgeStatus: String, CaseIterable {
 extension DeviceProfile {
     private enum CodingKeys: String, CodingKey {
         case id, displayName, instanceName, serviceType, domain, remotePairingPort, bonjourHost, txt
-        case providerID, providerHostName, providerIP, udid, deviceType
+        case providerID, providerHostName, providerIP, udid, deviceType, wiredPeer
     }
 
     init(from decoder: Decoder) throws {
@@ -276,6 +291,7 @@ extension DeviceProfile {
         providerIP = try c.decode(String.self, forKey: .providerIP)
         udid = try c.decodeIfPresent(String.self, forKey: .udid)
         deviceType = try c.decodeIfPresent(String.self, forKey: .deviceType)
+        wiredPeer = try c.decodeIfPresent(WiredPeer.self, forKey: .wiredPeer)
     }
 }
 

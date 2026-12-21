@@ -15,7 +15,7 @@ extension CLI {
         let owner: String?
         let pid: Int32?
         let tunnelPorts: [UInt16]
-        /// "wifi" or "cellular" while ready over the bridge; "cellular" also while waiting
+        /// "wifi", "cellular" or "usb" while ready over the bridge; "cellular" also while waiting
         /// because it closed the tunnel on cellular (see `detail`); nil otherwise.
         let network: String?
         /// CoreDevice's view: "connected", "disconnected" (reachable, no tunnel yet) or "unavailable".
@@ -26,10 +26,13 @@ extension CLI {
         /// Device control, in `status` and `devices`: connected, notConnected, refused (pair again), switchedOff,
         /// another (not the paired device answers), noApp, keptOut; null where it isn't set up.
         var deviceControl: String?
+        /// The Mac whose USB share the bridge goes through (a running bridge's, else the saved
+        /// connection); nil when it dials the device's own `vpnAddress`.
+        var usbVia: String?
 
         private enum CodingKeys: String, CodingKey {
             case name, state, id, vpnAddress, udid, status, ready, owner, pid, tunnelPorts, network, coreDevice, detail,
-                 locked, deviceControl
+                 locked, deviceControl, usbVia
         }
 
         /// `encode`, not the synthesized `encodeIfPresent`: nil becomes `null`.
@@ -50,6 +53,7 @@ extension CLI {
             try c.encode(detail, forKey: .detail)
             try c.encode(locked, forKey: .locked)
             try c.encode(deviceControl, forKey: .deviceControl)
+            try c.encode(usbVia, forKey: .usbVia)
         }
     }
 
@@ -57,8 +61,8 @@ extension CLI {
     /// *and* CoreDevice sees the iPhone. The bridge alone can look ready for a while
     /// after the iPhone falls asleep (its relayed connections linger). Without it
     /// (`devices --json`), `ready` is only the bridge's word, or "on this Wi‑Fi".
-    private static func row(_ p: DeviceProfile, _ e: StatusFile.Entry?, deep: Bool, by deadline: Date? = nil,
-                            coreState: ((String) -> String?)? = nil) -> Row
+    static func row(_ p: DeviceProfile, _ e: StatusFile.Entry?, deep: Bool, by deadline: Date? = nil,
+                    coreState: ((String) -> String?)? = nil) -> Row
     {
         let udid = e?.udid ?? p.udid
         let usable = e?.ready == true || e?.kind == .local // on this Wi-Fi: Xcode sees it directly
@@ -84,7 +88,8 @@ extension CLI {
             detail: r.detail,
             locked: deep && r.ready ? udid.flatMap {
                 isLocked($0, by: deadline)
-            } : nil
+            } : nil,
+            usbVia: (e.map(\.wiredPeer) ?? p.wiredPeer)?.host
         )
     }
 
@@ -106,7 +111,11 @@ extension CLI {
         if e?.ready == true && !ready {
             status = BridgeStatus.waiting.title
             kind = .waiting
-            detail = "The bridge is up but Xcode can't reach the device (asleep, locked, off Wi-Fi, or Tailscale stuck on the device). Run `roamrun doctor` for the cause."
+            if let peer = e?.wiredPeer {
+                detail = "The USB bridge through \(peer.host) is up but Xcode can't reach the device. Keep it connected and unlocked, then run `roamrun doctor`."
+            } else {
+                detail = "The bridge is up but Xcode can't reach the device (asleep, locked, off Wi-Fi, or Tailscale stuck on the device). Run `roamrun doctor` for the cause."
+            }
             // Exactly the state a blocked local network produces, so don't lose the reason.
             if e?.detail.contains(LocalNetwork.advice) == true {
                 detail! += " — " + LocalNetwork.advice
@@ -323,9 +332,45 @@ extension CLI {
     }
 
     /// Whether doctor fails without Tailscale for this device: one entered by IP (another mesh VPN)
-    /// doesn't use it, one not checked or on this Wi‑Fi doesn't need it now (Xcode reaches it directly).
+    /// doesn't use it unless its route is another Mac's USB, one not checked or on this Wi‑Fi doesn't need
+    /// it now (Xcode reaches it directly).
     nonisolated static func tailscaleNeeded(_ p: DeviceProfile, live: StatusFile.Entry?, checkAll: Bool) -> Bool {
-        p.providerID == MeshProvider.tailscale.rawValue && (checkAll || live != nil) && live?.kind != .local
+        let wired = live.map(\.wiredPeer) ?? p.wiredPeer
+        return (p.providerID == MeshProvider.tailscale.rawValue || wired != nil)
+            && (checkAll || live != nil) && live?.kind != .local
+    }
+
+    /// What doctor checks between this Mac and a device. A bridge over USB is checked through
+    /// its share, with or without a UDID: never on the device's VPN, which it doesn't use. The
+    /// saved route counts while no bridge runs.
+    enum DoctorPath: Equatable {
+        case usb(WiredPeer), onThisWiFi, vpn
+    }
+
+    nonisolated static func doctorPath(_ live: StatusFile.Entry?, saved: WiredPeer?) -> DoctorPath {
+        if let wired = live.map(\.wiredPeer) ?? saved {
+            return .usb(wired)
+        }
+        return live?.kind == .local ? .onThisWiFi : .vpn
+    }
+
+    /// The port doctor asks a share for: the one it says the device is on now, as the bridge takes it
+    /// (the share refuses the old one), unless it serves another device.
+    nonisolated static func usbPort(_ answer: WiredAnswer?, known: String?, saved: UInt16) -> UInt16 {
+        sharesAnother(answer, known: known) ? saved : answer?.pairingPort ?? saved
+    }
+
+    /// Whether the share serves a device that isn't this one.
+    nonisolated static func sharesAnother(_ answer: WiredAnswer?, known: String?) -> Bool {
+        guard let answer, let known else { return false }
+        return WiredRequest.identity(known) != WiredRequest.identity(answer.udid)
+    }
+
+    /// Doctor's line for a USB bridge's port. `shared`: no UDID is known yet and the share gave
+    /// its own, so what answers is the device shared there, whichever it is.
+    nonisolated static func usbLine(via host: String, port: UInt16, open: Bool, shared: String?) -> String {
+        let line = "USB via \(host): RemotePairing port \(port) \(open ? "answers" : "is unavailable")"
+        return shared == nil ? line : line + " for the device shared there (not yet matched to this Mac's pairing)"
     }
 
     /// Unless checkAll, devices whose bridge is off are skipped: an unused device
@@ -476,9 +521,35 @@ extension CLI {
                 continue
             }
             // On this Wi‑Fi Xcode reaches the device directly: the VPN path doesn't matter.
-            if live[p.id]?.kind == .local {
+            switch doctorPath(live[p.id], saved: p.wiredPeer) {
+            case .usb(let wired):
+                let fix = "Keep USB sharing on that Mac, with this Mac allowed, and the iPhone connected and unlocked."
+                let known = live[p.id]?.udid ?? p.udid
+                // No UDID yet: the share's own, for this check alone. The bridge matches it to this Mac's pairing.
+                let answer = await wired.ask()
+                let shared = known == nil ? answer?.udid : nil
+                let port = usbPort(answer, known: known, saved: p.remotePairingPort)
+                if port != p.remotePairingPort {
+                    note(
+                        "USB via \(wired.host): the device advertises RemotePairing on port \(port) there, not \(p.remotePairingPort) — the bridge takes it when it next looks for the device"
+                    )
+                }
+                if let known, sharesAnother(answer, known: known) {
+                    check(false, "USB via \(wired.host): the share there serves another device",
+                          fix: "Stop that share, then run on that Mac `roamrun share \(known) --allow <this Mac>`, with this device connected and unlocked.")
+                } else if let udid = known ?? shared {
+                    let open = await wired.check(udid: udid, port: port)
+                    check(
+                        open,
+                        usbLine(via: wired.host, port: port, open: open, shared: shared),
+                        fix: fix
+                    )
+                } else {
+                    check(false, "USB via \(wired.host): the share doesn't say which device it serves", fix: fix)
+                }
+            case .onThisWiFi:
                 note("On this Wi\u{2011}Fi — VPN checks skipped (Xcode reaches the device directly)")
-            } else {
+            case .vpn:
                 if viaTailscale(p) {
                     guard let peer = peers.first(where: {
                         $0.ips.contains(p.providerIP)
@@ -555,7 +626,7 @@ extension CLI {
             if let e = live[p.id] {
                 let own = LocalNetwork.withoutAdvice(e.detail) // it gets its own line below
                 let over = e.deviceNetwork.map {
-                    " over \($0 == .wifi ? "Wi‑Fi" : "cellular")"
+                    " over \($0.title)"
                 } ?? ""
                 check(
                     e.ready || e.kind == .local,

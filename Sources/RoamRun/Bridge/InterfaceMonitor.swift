@@ -125,12 +125,21 @@ final class InterfaceMonitor: @unchecked Sendable {
         return nil
     }
 
-    /// Interface name → its (last) non-loopback IPv4 address, via getifaddrs.
+    /// Interface name → its (last) non-loopback IPv4 address.
     static func ipv4Addresses() -> [String: String] {
+        Dictionary(allIPv4Addresses().map {
+            ($0.interface, $0.ip)
+        }) {
+            $1
+        }
+    }
+
+    /// Every non-loopback IPv4 address with its interface, via getifaddrs.
+    static func allIPv4Addresses() -> [(interface: String, ip: String)] {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [:] }
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
         defer { freeifaddrs(ifaddr) }
-        var result: [String: String] = [:]
+        var result: [(interface: String, ip: String)] = []
         for ptr in sequence(first: first, next: {
             $0.pointee.ifa_next
         }) {
@@ -142,7 +151,7 @@ final class InterfaceMonitor: @unchecked Sendable {
                 String(cString: $0.baseAddress!)
             }
             if !ip.hasPrefix("127.") {
-                result[String(cString: addr.ifa_name)] = ip
+                result.append((String(cString: addr.ifa_name), ip))
             }
         }
         return result

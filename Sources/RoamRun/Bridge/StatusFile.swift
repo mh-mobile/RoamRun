@@ -21,6 +21,7 @@ enum StatusFile {
         var started: Double? = nil
         /// DeviceNetwork raw value while connected. Written from 0.1.19.
         var network: String? = nil
+        var wiredPeer: WiredPeer? = nil
 
         /// From `state`, else from the title an older version wrote.
         var kind: BridgeStatus {
