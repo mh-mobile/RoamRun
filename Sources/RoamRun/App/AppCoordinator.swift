@@ -258,6 +258,8 @@ final class AppCoordinator: ObservableObject {
         DistributedNotificationCenter.default().addObserver(forName: CLI.stopNotification,
                                                             object: nil, queue: .main)
         { [weak self] note in
+            // This app's own, meant for another copy (stopExternalBridge), comes back to it too.
+            guard note.userInfo?["from"] as? Int32 != getpid() else { return }
             let target = (note.object as? String).flatMap(UUID.init) // read before crossing into the main actor
             MainActor.assumeIsolated {
                 guard let self, let id = target,
@@ -435,7 +437,7 @@ final class AppCoordinator: ObservableObject {
             kill(e.pid, SIGTERM) // its handler cleans up
         } else {
             DistributedNotificationCenter.default().postNotificationName(
-                CLI.stopNotification, object: id.uuidString, userInfo: nil, deliverImmediately: true
+                CLI.stopNotification, object: id.uuidString, userInfo: ["from": getpid()], deliverImmediately: true
             )
         }
     }
@@ -973,12 +975,15 @@ final class AppCoordinator: ObservableObject {
         guard let index = profiles.firstIndex(where: {
             $0.id == id
         }) else { return "This device is no longer saved." }
-        let live = StatusFile.read()[id]
-        let elsewhere = live.map {
-            $0.pid != getpid()
-        } == true
+        // By its entry, whatever its state: one in error or standing aside has to stop too.
+        let runsElsewhere = {
+            StatusFile.read()[id].map {
+                $0.pid != getpid()
+            } == true
+        }
+        let elsewhere = runsElsewhere()
         // Before persist(): it may rebuild the bridge, and a new one reads as off.
-        let wasOn = elsewhere || bridges[id].map {
+        var start = bridges[id].map {
             $0.state != .off
         } == true
         // Saved before anything stops: a save that fails leaves what runs running.
@@ -993,23 +998,31 @@ final class AppCoordinator: ObservableObject {
             }
             return Self.saveFailedWarning
         }
+        guard let saved = profile(id) else { return "This device is no longer saved." }
+        // Before the wait: whatever starts the bridge meanwhile starts it on the new route.
+        bridges[id]?.stop()
+        install(newBridge(saved))
         var stillRuns = false
         if elsewhere {
+            refreshExternalBridges() // one just started: the Stop controls show it during the wait
             stopExternalBridge(id)
+            wasActiveIDs.insert(id) // still wanted, unless it is stopped here during the wait
             let deadline = Date().addingTimeInterval(8)
-            while StatusFile.otherOwner(of: id) != nil, Date() < deadline {
+            while runsElsewhere(), Date() < deadline {
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            stillRuns = StatusFile.otherOwner(of: id) != nil
+            stillRuns = runsElsewhere()
+            start = wasActiveIDs.contains(id)
+            if stillRuns {
+                wasActiveIDs.remove(id)
+            }
             refreshExternalBridges()
         }
         guard let updated = profile(id) else { return "This device is no longer saved." }
-        bridges[id]?.stop()
-        install(newBridge(updated))
         guard !stillRuns else {
             return "The connection is saved, but the bridge running elsewhere hasn't stopped yet. Start the bridge here once it has."
         }
-        if wasOn {
+        if start {
             startBridge(updated)
         }
         logStore.log("connection set to \(peer.map { "USB via " + $0.host } ?? "the device's VPN")", device: id)

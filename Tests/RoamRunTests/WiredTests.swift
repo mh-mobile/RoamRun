@@ -219,6 +219,23 @@ extension TimingSensitive {
             #expect(ended.value == 1)
         }
 
+        /// Whoever answers outside the tunnel gets a connection and not one byte.
+        @Test func nothingIsSentOutsideATunnel() async throws {
+            let echo = try await EchoListener.start()
+            defer { echo.listener.cancel() }
+            let peer = WiredPeer(host: "127.0.0.1")
+            #expect(await peer.ask(port: echo.port, through: { _ in
+                false
+            }) == nil)
+            #expect(await peer.check(udid: wiredUDID, port: 49152, sharePort: echo.port, through: { _ in
+                false
+            }) == false)
+            #expect(try await eventually {
+                echo.ended.value == 2
+            })
+            #expect(echo.heard.value == 0)
+        }
+
         @Test func noShareListeningAnswersNothing() async throws {
             let (listener, port, _) = try await share(of: wiredUDID)
             listener.cancel()
@@ -281,20 +298,25 @@ private struct EchoListener {
     let listener: NWListener
     let port: UInt16
     let accepted: Counter
+    /// Reads that brought bytes, and connections that closed.
+    let heard: Counter, ended: Counter
 
     static func start() async throws -> EchoListener {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = usbTestEndpoint(in: 64000 ... 65400)
         let listener = try NWListener(using: parameters)
         let queue = DispatchQueue(label: "roamrun.test.echo"), accepted = Counter()
+        let heard = Counter(), ended = Counter()
         listener.newConnectionHandler = { connection in
             accepted.bump()
             connection.start(queue: queue)
             @Sendable func echo() {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
                     guard error == nil, let data, !data.isEmpty else { connection.cancel()
+                        ended.bump()
                         return
                     }
+                    heard.bump()
                     connection.send(content: data, completion: .contentProcessed { _ in
                         if !complete {
                             echo()
@@ -322,7 +344,8 @@ private struct EchoListener {
             listener.start(queue: queue)
         }
         // 49152 and up: what a request may name.
-        return .init(listener: listener, port: try #require(port >= 49152 ? port : nil), accepted: accepted)
+        return .init(listener: listener, port: try #require(port >= 49152 ? port : nil), accepted: accepted,
+                     heard: heard, ended: ended)
     }
 }
 
@@ -379,12 +402,16 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
         .init(pid: 4242, cli: true, udid: udid, status: state.title, detail: "", ready: state == .ready,
               tunnelPorts: [], updated: .now, state: state.rawValue, wiredPeer: peer)
     }
-    #expect(CLI.doctorPath(entry(.waiting, udid: nil, peer: peer)) == .usb(peer)) // no UDID learned yet
-    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: peer)) == .usb(peer))
-    #expect(CLI.doctorPath(entry(.error, udid: nil, peer: peer)) == .usb(peer))
-    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: nil)) == .vpn)
-    #expect(CLI.doctorPath(entry(.local, udid: wiredUDID, peer: nil)) == .onThisWiFi)
-    #expect(CLI.doctorPath(nil) == .vpn)
+    #expect(CLI.doctorPath(entry(.waiting, udid: nil, peer: peer), saved: nil) == .usb(peer)) // no UDID learned yet
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: peer), saved: nil) == .usb(peer))
+    #expect(CLI.doctorPath(entry(.error, udid: nil, peer: peer), saved: nil) == .usb(peer))
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: nil), saved: nil) == .vpn)
+    #expect(CLI.doctorPath(entry(.local, udid: wiredUDID, peer: nil), saved: nil) == .onThisWiFi)
+    #expect(CLI.doctorPath(nil, saved: nil) == .vpn)
+    // Saved: checked while nothing runs; a bridge that runs is checked as it runs.
+    #expect(CLI.doctorPath(nil, saved: peer) == .usb(peer))
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: nil), saved: peer) == .vpn)
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: peer), saved: .init(host: "100.64.0.30")) == .usb(peer))
     // Checked with the share's own UDID, an answer is the shared device's: the line says so.
     let known = CLI.usbLine(via: peer.host, port: 49152, open: true, shared: nil)
     #expect(known == "USB via 100.64.0.20: RemotePairing port 49152 answers")
@@ -409,6 +436,34 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(USBEndpoint.parse(udid: wiredUDID, device: properties, connections: "") == nil)
     let ambiguous = rows + "\n16:00:00,tcp6 fe80::4%anri1.63320<->fe80::6%anri1.58783,anri1,Established,"
     #expect(USBEndpoint.parse(udid: wiredUDID, device: properties, connections: ambiguous) == nil)
+}
+
+/// With Tailscale off the share's address would be dialed on the LAN: nothing is sent there.
+@Test func aShareIsToldNothingOutsideATunnel() {
+    // A LAN may hand out such addresses too, and another VPN has its own.
+    let addresses = [("en0", "100.80.0.9"), ("utun4", "100.64.0.1"), ("utun5", "10.8.0.5")]
+    func through(_ ip: String) -> Bool {
+        WiredPeer.throughTunnel(.hostPort(host: .init(ip), port: 50000), addresses: addresses)
+    }
+    #expect(through("100.64.0.1") && through("127.0.0.1"))
+    #expect(!through("100.80.0.9") && !through("10.8.0.5") && !through("192.168.1.2"))
+    #expect(!through("fe80::1"))
+    #expect(!WiredPeer.throughTunnel(.hostPort(host: "100.64.0.1", port: 50000), // the LAN gave this Mac it too
+                                     addresses: addresses + [("en0", "100.64.0.1"), ("en0", "192.168.1.2")]))
+    #expect(!WiredPeer.throughTunnel(nil, addresses: addresses))
+}
+
+/// The share's new port is the one to check, unless it is another device's.
+@Test func doctorAsksTheShareForThePortItNames() {
+    let answer = WiredAnswer(udid: wiredUDID, pairingPort: 50123)
+    #expect(CLI.usbPort(answer, known: wiredUDID, saved: 49152) == 50123)
+    #expect(CLI.usbPort(answer, known: nil, saved: 49152) == 50123)
+    #expect(CLI.usbPort(answer, known: "00008150-0000000000000002", saved: 49152) == 49152)
+    #expect(CLI.usbPort(.init(udid: wiredUDID, pairingPort: nil), known: wiredUDID, saved: 49152) == 49152)
+    #expect(CLI.usbPort(nil, known: wiredUDID, saved: 49152) == 49152)
+    #expect(CLI.sharesAnother(answer, known: "00008150-0000000000000002"))
+    #expect(!CLI.sharesAnother(answer, known: wiredUDID) && !CLI.sharesAnother(answer, known: nil))
+    #expect(!CLI.sharesAnother(nil, known: wiredUDID)) // no answer says nothing of whose it is
 }
 
 @Test func usbSharingRequiresTailnetAddresses() {

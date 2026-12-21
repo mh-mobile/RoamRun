@@ -341,6 +341,9 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(CLI.tailscaleNeeded(phone, live: nil, checkAll: true))
     #expect(!CLI.tailscaleNeeded(phone, live: nil, checkAll: false))
     #expect(!CLI.tailscaleNeeded(profile("iPad", provider: "manual"), live: entry(.ready), checkAll: false))
+    var wired = profile("iPad", provider: "manual") // its VPN is another; the USB share is on Tailscale
+    wired.wiredPeer = WiredPeer(host: "100.64.0.20")
+    #expect(CLI.tailscaleNeeded(wired, live: nil, checkAll: true))
 }
 
 @Test func aStatusProbeGetsOnlyTheTimeTheWaitHasLeft() {

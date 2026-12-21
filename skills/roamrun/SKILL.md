@@ -198,7 +198,8 @@ Keep the phone connected and unlocked.
 The app can save the route (**Connection → Change… → USB on another Mac**), and plain `up` uses
 it; `--via` overrides it only for this CLI bridge, and the phone's wireless address stays saved.
 Status reports network `usb` (and the USB Mac as `usbVia` in `--json`), and doctor
-checks the active USB route. Stop sharing with Ctrl-C (docs/usb.md has the details).
+checks the USB route: the running bridge's, or with `roamrun doctor iPhone` the saved one
+while none runs. Stop sharing with Ctrl-C (docs/usb.md has the details).
 
 ```sh
 roamrun devices                       # saved devices + UDID + id (use the id for a name starting with "-")

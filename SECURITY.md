@@ -23,13 +23,18 @@ bounded.
   notice the device is paired with this Mac — on every network the Mac joins,
   e.g. a café's if you bridge from a laptop. Bridges stand aside (publish
   nothing) while the device is on the Mac's own network, except a bridge through
-  another Mac's USB share (`roamrun up --via`), which keeps publishing there.
+  another Mac's USB share (`roamrun up --via`, or a device whose saved connection
+  is USB on another Mac), which keeps publishing there.
 - **It listens for TCP on the Mac's LAN interface (en0 unless chosen otherwise in
   Settings › Network).** A bridge's relay accepts
   a connection only if it comes from this Mac's own address (so any local process
   qualifies, as it could reach the device's Tailscale address anyway) — anything
   else is dropped immediately. It forwards bytes unchanged to the device's Tailscale (or
-  manually entered) address and never reads, stores or alters them.
+  manually entered) address, or over a USB share to the Tailscale address of the
+  Mac with the cable, and never reads, stores or alters them. No data, the
+  device's UDID included, goes to that Mac unless the connection leaves by a VPN
+  interface with a Tailscale address (100.64.0.0/10): with Tailscale off, its address
+  is dialed on the local network, where another machine could answer.
 - **Four commands take a connection from another host, each only while it runs:**
   `roamrun pair introduce`, from the device's LAN, and `roamrun pair xcode --with`,
   `roamrun pair control --with` and `roamrun share --allow`, from one Mac of the tailnet

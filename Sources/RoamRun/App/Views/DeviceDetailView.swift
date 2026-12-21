@@ -56,11 +56,14 @@ struct DeviceDetailView: View {
             ConnectionSettingsView(profile: profile)
                 .environmentObject(coordinator)
         }
-        .onAppear {
-            // Only to name the USB Mac on the card; the connection sheet refreshes when it opens.
+        // Only to name the USB Mac on the card, also one a Terminal run brings while the page is open;
+        // the connection sheet refreshes when it opens.
+        .task(id: wiredPeer?.host) {
             if wiredPeer != nil || profile.wiredPeer != nil {
                 coordinator.refreshTailscale()
             }
+        }
+        .onAppear {
             if Snapshot.sheet == "connection" {
                 showConnection = true
             }

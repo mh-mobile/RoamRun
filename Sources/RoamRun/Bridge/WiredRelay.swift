@@ -13,12 +13,18 @@ struct WiredAnswer: Equatable, Sendable {
 }
 
 struct WiredPeer: Codable, Equatable, Sendable {
+    /// Whether the share may be told anything, by the connection's own address (tests give theirs).
+    typealias Tunnel = @Sendable (NWEndpoint?) -> Bool
     static let port: UInt16 = 42177
     let host: String
 
     /// Whether the share relays to the device's `port`. `sharePort`: the share's (tests listen
     /// on another).
-    func check(udid: String, port: UInt16, sharePort: UInt16 = WiredPeer.port) async -> Bool {
+    func check(udid: String, port: UInt16, sharePort: UInt16 = WiredPeer.port,
+               through: @escaping Tunnel = {
+                   throughTunnel($0)
+               }) async -> Bool
+    {
         await withCheckedContinuation { continuation in
             let connection = NWConnection(host: .init(host), port: .init(rawValue: sharePort)!,
                                           using: DirectTCP.parameters())
@@ -32,7 +38,7 @@ struct WiredPeer: Codable, Equatable, Sendable {
             }
             connection.stateUpdateHandler = { state in
                 switch state {
-                case .ready: Self.negotiate(connection, udid: udid, port: port, completion: finish)
+                case .ready: Self.negotiate(connection, udid: udid, port: port, through: through, completion: finish)
                 // As in ReachabilityProbe.checkTCP: other .waiting (a path settling) may still turn .ready.
                 case .failed, .cancelled, .waiting(.posix(.ECONNREFUSED)): finish(false)
                 default: break
@@ -48,7 +54,11 @@ struct WiredPeer: Codable, Equatable, Sendable {
     /// The device the share serves and its RemotePairing port: for a saved device without a
     /// UDID, and to find the port again after the device restarted. `port`: the share's (tests
     /// listen on another).
-    func ask(port: UInt16 = WiredPeer.port) async -> WiredAnswer? {
+    func ask(port: UInt16 = WiredPeer.port,
+             through: @escaping Tunnel = {
+                 throughTunnel($0)
+             }) async -> WiredAnswer?
+    {
         await withCheckedContinuation { continuation in
             let connection = NWConnection(host: .init(host), port: .init(rawValue: port)!,
                                           using: DirectTCP.parameters())
@@ -63,6 +73,9 @@ struct WiredPeer: Codable, Equatable, Sendable {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
+                    guard through(connection.currentPath?.localEndpoint) else { finish(nil)
+                        return
+                    }
                     connection.send(content: WiredRequest.query, completion: .contentProcessed { error in
                         guard error == nil else { finish(nil)
                             return
@@ -93,7 +106,31 @@ struct WiredPeer: Codable, Equatable, Sendable {
         }
     }
 
+    /// Whether a connection leaves by Tailscale's interface (or stays on this Mac), told by its own
+    /// address. With Tailscale off, the share's address goes out on the LAN or by another VPN, where
+    /// anyone may answer: they are to be told no UDID.
+    static func throughTunnel(_ local: NWEndpoint?, addresses: [(interface: String, ip: String)] =
+        InterfaceMonitor.allIPv4Addresses()) -> Bool
+    {
+        if case .hostPort(.ipv4(let ip), _) = local {
+            let same = addresses.filter {
+                IPv4Address($0.ip)?.rawValue == ip.rawValue
+            }
+            // Every one that has it: a LAN may have handed this Mac the same address.
+            if ip.isLoopback || !same.isEmpty && same.allSatisfy({
+                $0.interface.hasPrefix("utun") && WiredShare.isTailnetIPv4($0.ip)
+            }) {
+                return true
+            }
+        }
+        usbLog.debug("the share's address isn't reached through Tailscale: nothing sent")
+        return false
+    }
+
     static func negotiate(_ connection: NWConnection, udid: String, port: UInt16,
+                          through: Tunnel = {
+                              throughTunnel($0)
+                          },
                           completion: @escaping @Sendable (Bool) -> Void)
     {
         let once = WiredOnce()
@@ -102,7 +139,9 @@ struct WiredPeer: Codable, Equatable, Sendable {
                 completion(result)
             }
         }
-        guard let request = WiredRequest(udid: udid, port: port).encoded else { finish(false)
+        guard through(connection.currentPath?.localEndpoint),
+              let request = WiredRequest(udid: udid, port: port).encoded
+        else { finish(false)
             return
         }
         connection.send(content: request, completion: .contentProcessed { error in
