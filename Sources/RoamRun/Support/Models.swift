@@ -49,6 +49,10 @@ struct MeshDevice: Identifiable, Hashable {
         })
     }
 
+    var isMac: Bool {
+        ["macos", "darwin", "mac"].contains(os.lowercased())
+    }
+
     /// The device chosen once another host is picked: a choice made for the user follows the
     /// host — to no device where that host has none — and one they made stays.
     static func follow(chosen: String?, auto: String?, match: String?) -> (chosen: String?, auto: String?) {
@@ -101,6 +105,8 @@ struct DeviceProfile: Identifiable, Codable, Equatable {
     var udid: String?
     /// devicectl's deviceType ("iPhone", "iPad", "realityDevice", "appleTV"), learned by UDID.
     var deviceType: String?
+    /// The Mac sharing this device over USB; nil uses the device's own VPN.
+    var wiredPeer: WiredPeer? = nil
 
     var symbol: String {
         Self.symbol(for: deviceType)
@@ -266,7 +272,7 @@ enum BridgeStatus: String, CaseIterable {
 extension DeviceProfile {
     private enum CodingKeys: String, CodingKey {
         case id, displayName, instanceName, serviceType, domain, remotePairingPort, bonjourHost, txt
-        case providerID, providerHostName, providerIP, udid, deviceType
+        case providerID, providerHostName, providerIP, udid, deviceType, wiredPeer
     }
 
     init(from decoder: Decoder) throws {
@@ -285,6 +291,7 @@ extension DeviceProfile {
         providerIP = try c.decode(String.self, forKey: .providerIP)
         udid = try c.decodeIfPresent(String.self, forKey: .udid)
         deviceType = try c.decodeIfPresent(String.self, forKey: .deviceType)
+        wiredPeer = try c.decodeIfPresent(WiredPeer.self, forKey: .wiredPeer)
     }
 }
 

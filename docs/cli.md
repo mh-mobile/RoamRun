@@ -57,7 +57,7 @@ What each command does, more exactly:
   then stops with that error in its log. A device saved with its UDID is only ever asked for by
   that UDID: a share of another device refuses it, and `up` keeps retrying. It also
   exits 1 when a bridge already runs through another route: `roamrun down <name>`
-  first. `status --json` then says
+  first. Without `--via`, `up` uses the connection saved in the app. `status --json` then says
   `"network": "usb"` and names that Mac in `usbVia`; `vpnAddress` stays the device's own.
   Device control's commands (`look`, `tap`, `type` and the others) don't go through the share: they
   reach the device over its own VPN as before.

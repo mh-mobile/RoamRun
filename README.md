@@ -151,6 +151,9 @@ A device plugged into another Mac by USB can be used from Xcode here, over Tails
 must already be paired with the device. [docs/usb.md](docs/usb.md) has the details, including
 what the share lets through.
 
+The app can save that route instead: **Connection → Change… → USB on another Mac** on the device's
+page. Its bridge and plain `roamrun up` then use it.
+
 ## Working away from the Mac
 
 - **To start a bridge, the device needs a Wi-Fi with internet access**, such as a café's or hotel's

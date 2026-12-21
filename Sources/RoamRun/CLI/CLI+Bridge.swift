@@ -36,6 +36,13 @@ extension CLI {
         )
     }
 
+    /// `up` through `wanted` (--via's, or the saved route) while a bridge runs through another.
+    nonisolated static func otherRoute(_ profile: DeviceProfile, running: WiredPeer?, wanted: WiredPeer) -> String {
+        "a bridge for \(profile.displayName) already runs through another route: "
+            + "\(running.map { "USB via " + $0.host } ?? "direct to the device"), not USB via \(wanted.host). "
+            + "Run roamrun down \(commandName(profile)) first."
+    }
+
     static func down(_ profile: DeviceProfile) -> Never {
         guard let e = StatusFile.read()[profile.id] else {
             print("\(profile.displayName) is not bridged.")
@@ -78,9 +85,7 @@ extension CLI {
     static func detach(_ profile: DeviceProfile, verbose: Bool, wiredPeer: WiredPeer? = nil) -> Never {
         if StatusFile.otherOwner(of: profile.id) != nil, let e = StatusFile.read()[profile.id] {
             if let wiredPeer, e.wiredPeer != wiredPeer {
-                stop(
-                    "A bridge already runs through a different route. Run roamrun down \(commandName(profile)) before selecting --via."
-                )
+                stop(otherRoute(profile, running: e.wiredPeer, wanted: wiredPeer))
             }
             alreadyBridged(profile, e)
         }
@@ -237,9 +242,7 @@ extension CLI {
     static func up(_ profile: DeviceProfile, verbose: Bool, detachedChild: Bool = false, wiredPeer: WiredPeer? = nil) {
         if StatusFile.otherOwner(of: profile.id) != nil, let e = StatusFile.read()[profile.id] {
             if let wiredPeer, e.wiredPeer != wiredPeer {
-                stop(
-                    "A bridge already runs through a different route. Run roamrun down \(commandName(profile)) before selecting --via."
-                )
+                stop(otherRoute(profile, running: e.wiredPeer, wanted: wiredPeer))
             }
             alreadyBridged(profile, e)
         }

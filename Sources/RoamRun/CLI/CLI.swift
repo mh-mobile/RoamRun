@@ -153,7 +153,8 @@ enum CLI {
       share <udid> --allow <Mac>     Share one USB-connected device with one Tailscale Mac until Ctrl-C
       up <name> --via <Mac> [-v] [-d]
                                      Use that Mac's USB share (both Macs need this RoamRun build,
-                                     and the device must already be paired with this Mac)
+                                     and the device must already be paired with this Mac);
+                                     without --via, the connection saved in the app is used
       status [name] [--wait N] [--json]
                                      Bridge status, UDID and lock state; exits 0 only if Xcode can use
                                      the device (bridged and ready, or a bridge standing aside on this Wi-Fi);
@@ -434,7 +435,7 @@ enum CLI {
                 down(p)
             case "up":
                 guard name != nil, let p = targets.first else { fail("which device? " + names(profiles)) }
-                let wired = parsed.values["--via"].map(viaPeer)
+                let wired = parsed.values["--via"].map(viaPeer) ?? p.wiredPeer
                 if parsed.flags.contains("-d") {
                     detach(p, verbose: parsed.flags.contains("-v"), wiredPeer: wired)
                 } else {

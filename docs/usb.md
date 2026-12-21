@@ -34,6 +34,17 @@ roamrun status iPhone --wait 60
 device connected and unlocked. `status` reports `USB`, and `status --json` names the USB Mac in
 `usbVia`; `doctor` checks the USB route. Stop the bridge with `roamrun down iPhone`.
 
+### Saving the route
+
+In the app on the Xcode Mac, select the device, then **Connection → Change… → USB on another Mac**,
+choose the Mac with the cable and save. The app's bridge and plain `roamrun up` then use that route.
+`--via` overrides it for one CLI bridge and saves nothing: the Connection card keeps naming the saved
+route, with a line such as `This run: USB on <usb-mac> (Terminal)` below it. The device's own address
+stays saved: **Direct to device** goes back to it. Saving moves a running bridge to the new route; one
+run by `roamrun up` is stopped, and the app takes over.
+
+**Find RemotePairing Port** scans the device's own address, so it is off while a USB route is saved.
+
 [Device control](device-control.md) (`look`, `tap`, `type` and the others) doesn't go through the
 share: it still reaches the device over the device's own VPN.
 
@@ -107,5 +118,9 @@ session closed, not 30 seconds:
   once, the bridge stayed at "Waiting for device", and `up -d` ended with exit status 1.
 - When its Wi-Fi was then turned off, the bridge stayed at "Connecting…" for at least 35 seconds, until
   it was started again. In another run it stayed there for 43 seconds and then went to Ready by itself.
+
+On the iPad Air, with the route saved as USB: plain `roamrun up` and the app's bridge were each Ready,
+and through the app's a breakpoint hit. **Direct to device** was saved from the Connection sheet; a
+connection on it wasn't tried, as the iPad's Wi-Fi was off.
 
 Not run: Tailscale restarted during a share, and a share to a Mac on another network.

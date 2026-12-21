@@ -26,6 +26,12 @@ roamrun status iPhone --wait 60
 
 `<xcode-mac>` と `<usb-mac>` には、それぞれの Mac の Tailscale 上の名前か、Tailscale の IPv4 アドレスを指定します。デバイスはつないだまま、ロックを解除しておきます。`status` は `USB` と表示し、`status --json` は `usbVia` にケーブルをつないだ Mac を入れます。`doctor` は USB の経路を確かめます。ブリッジは `roamrun down iPhone` で止めます。
 
+### 経路を保存する
+
+Xcode を使う Mac のアプリでデバイスを選び、**Connection → Change… → USB on another Mac** を開きます。ケーブルをつないだ Mac を選んで保存すると、アプリのブリッジも、`--via` を付けない `roamrun up` も、この経路を使います。`--via` は、その回の CLI のブリッジだけに効き、何も保存しません。その間も、Connection の欄には保存した経路が表示されます。下には `This run: USB on <usb-mac> (Terminal)` のような行が加わります。デバイス自身のアドレスは保存されたままなので、**Direct to device** を選べば元に戻せます。保存すると、動いているブリッジは新しい経路に移ります。`roamrun up` で動かしているブリッジは止まり、アプリが引き継ぎます。
+
+**Find RemotePairing Port** はデバイス自身のアドレスを調べる機能です。そのため、USB の経路を保存している間は使えません。
+
 [デバイス操作](device-control.ja.md)（`look`、`tap`、`type` など）は、この共有を通りません。これまでどおり、デバイス自身の VPN でつながります。
 
 ## 共有が通すもの
@@ -74,5 +80,7 @@ roamrun status iPhone --wait 60
 - ペアリングのセッションがないときのトンネルのポートへの接続と、許可していない Mac からの接続は、断りました。
 - iPhone が Xcode を使う Mac と同じ Wi-Fi にいると、macOS はその Wi-Fi で直接つながりました。`devicectl` の一覧に出る iPhone は 1 台だけです。ブリッジは「Waiting for device」のままで、`up -d` は終了コード 1 で終わりました。
 - 続けて iPhone の Wi-Fi を切ると、ブリッジは少なくとも 35 秒「Connecting…」のままでした。ブリッジを始め直すと、つながりました。別の回では、43 秒「Connecting…」のままだったあと、ブリッジを始め直さなくても「Ready」になりました。
+
+経路を USB にして保存した iPad Air では、`--via` を付けない `roamrun up` でも、アプリのブリッジでも「Ready」になりました。アプリのブリッジでは、ブレークポイントでも止まりました。Connection のシートから **Direct to device** も保存しましたが、iPad の Wi-Fi を切っていたので、その経路でつながるかは試していません。
 
 共有中の Tailscale の再起動と、別のネットワークにある Mac との共有は、確かめていません。

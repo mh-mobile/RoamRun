@@ -89,7 +89,7 @@ extension CLI {
             locked: deep && r.ready ? udid.flatMap {
                 isLocked($0, by: deadline)
             } : nil,
-            usbVia: e?.wiredPeer?.host
+            usbVia: (e.map(\.wiredPeer) ?? p.wiredPeer)?.host
         )
     }
 

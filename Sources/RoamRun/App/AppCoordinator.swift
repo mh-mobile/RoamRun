@@ -18,6 +18,7 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var externalBridges: [UUID: StatusFile.Entry] = [:]
     /// Sidebar selection — shared so the menu bar can open a given device.
     @Published var selectedID: UUID?
+    @Published private(set) var changingConnections: Set<UUID> = []
     @Published var tailscaleCLIPath: String {
         didSet {
             UserDefaults.standard.set(tailscaleCLIPath, forKey: "tailscaleCLIPath")
@@ -942,6 +943,79 @@ final class AppCoordinator: ObservableObject {
 
     // MARK: - Bridging
 
+    /// The route the device is reached by now: a running Terminal bridge's own, else the saved one.
+    func wiredPeer(for id: UUID) -> WiredPeer? {
+        if let external = externalBridges[id] {
+            return external.wiredPeer
+        }
+        return profile(id)?.wiredPeer
+    }
+
+    func macName(for peer: WiredPeer) -> String {
+        tailscaleDevices.first(where: {
+            $0.ips.contains(peer.host)
+        })?.name ?? peer.host
+    }
+
+    /// Saves the route, then moves a running bridge to it, a Terminal one once it has stopped.
+    func setConnection(_ id: UUID, via peer: WiredPeer?) async -> String? {
+        guard Snapshot.path == nil,
+              Snapshot.fakeProfiles == nil else { return "Connections are disabled in this preview." }
+        guard !changingConnections.contains(id) else {
+            return "This device's connection is already being changed. Try again when that has finished."
+        }
+        guard profile(id) != nil else { return "This device is no longer available." }
+        if let peer {
+            guard WiredShare.isTailnetIPv4(peer.host) else { return "Choose the USB Mac's Tailscale IPv4 address." }
+        }
+        changingConnections.insert(id)
+        defer { changingConnections.remove(id) }
+        guard let index = profiles.firstIndex(where: {
+            $0.id == id
+        }) else { return "This device is no longer saved." }
+        let live = StatusFile.read()[id]
+        let elsewhere = live.map {
+            $0.pid != getpid()
+        } == true
+        // Before persist(): it may rebuild the bridge, and a new one reads as off.
+        let wasOn = elsewhere || bridges[id].map {
+            $0.state != .off
+        } == true
+        // Saved before anything stops: a save that fails leaves what runs running.
+        let previous = profiles[index].wiredPeer
+        profiles[index].wiredPeer = peer
+        guard persist() else {
+            // By id: persist() may have put another list in place.
+            if let index = profiles.firstIndex(where: {
+                $0.id == id
+            }) {
+                profiles[index].wiredPeer = previous
+            }
+            return Self.saveFailedWarning
+        }
+        var stillRuns = false
+        if elsewhere {
+            stopExternalBridge(id)
+            let deadline = Date().addingTimeInterval(8)
+            while StatusFile.otherOwner(of: id) != nil, Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            stillRuns = StatusFile.otherOwner(of: id) != nil
+            refreshExternalBridges()
+        }
+        guard let updated = profile(id) else { return "This device is no longer saved." }
+        bridges[id]?.stop()
+        install(newBridge(updated))
+        guard !stillRuns else {
+            return "The connection is saved, but the bridge running elsewhere hasn't stopped yet. Start the bridge here once it has."
+        }
+        if wasOn {
+            startBridge(updated)
+        }
+        logStore.log("connection set to \(peer.map { "USB via " + $0.host } ?? "the device's VPN")", device: id)
+        return nil
+    }
+
     func startBridge(_ profile: DeviceProfile) {
         // Screenshot mode's fake devices are for looking at: no real bridge, no saved state.
         guard Snapshot.fakeProfiles == nil, let bridge = bridgeToStart(profile.id) else { return }
@@ -1089,6 +1163,11 @@ final class AppCoordinator: ObservableObject {
     private var tailscaleRefresh = 0
 
     func refreshTailscale() {
+        if let fake = Snapshot.fakeMacs {
+            tailscaleDevices = fake
+            tailscaleError = nil
+            return
+        }
         let client = tailscaleClient
         tailscaleRefresh += 1
         let mine = tailscaleRefresh

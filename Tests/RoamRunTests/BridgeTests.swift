@@ -711,8 +711,8 @@ func aNewAddressAndPortAreFoundTogether(scanFinds: Bool) async {
     #expect(record.registered == 0)
 }
 
-@MainActor @Test(arguments: [true, false])
-func aWiredBridgeUsesOnlyItsSelectedUSBRoute(reachable: Bool) async {
+@MainActor @Test(arguments: [true, false], [true, false])
+func aWiredBridgeUsesOnlyItsSelectedUSBRoute(reachable: Bool, saved: Bool) async {
     let phoneA = "00008101-000A00000000A001"
     let dir = scratchDir()
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -742,9 +742,10 @@ func aWiredBridgeUsesOnlyItsSelectedUSBRoute(reachable: Bool) async {
     }
     p.udid = phoneA
     let peer = WiredPeer(host: "127.0.0.1")
+    p.wiredPeer = saved ? peer : nil
     let bridge = ProxyBridge(profile: p, statusDir: dir, statusLive: { _ in
         true
-    }, env: env, wiredPeer: peer)
+    }, env: env, wiredPeer: saved ? nil : peer)
     defer { bridge.stop() }
     await bridge.start(.manual)
     #expect(bridge.state.isActive == reachable)

@@ -198,6 +198,7 @@ final class ProxyBridge: ObservableObject {
         memory.adopt(profile.udid)
         self.statusDir = statusDir
         self.statusLive = statusLive
+        let wiredPeer = wiredPeer ?? profile.wiredPeer
         self.wiredPeer = wiredPeer
         var configured = env
         let identity = wiredPeer.map { _ in
