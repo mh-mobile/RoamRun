@@ -262,8 +262,6 @@ final class ProxyBridge: ObservableObject {
         stuckRenewals = 0
         unrecognizedSince = nil
         otherDeviceSince = nil
-        registeredAs = nil
-        saidTaken = false
         lastTunnelPort = nil
         activatedAt = .distantFuture
         if policy.clearsScanPause {
@@ -472,6 +470,7 @@ final class ProxyBridge: ObservableObject {
         setState(.active(localPort: localPort, tunnelPorts: []))
         log("bridge active: \(route) relayed locally on \(localIP):\(localPort)")
         lastRenewal = env.now()
+        nameAsked = env.now()
         evaluate() // a control channel may have opened while starting, when evaluate() ignores it
         renewTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -532,6 +531,8 @@ final class ProxyBridge: ObservableObject {
         claimTimer = nil
         env.unsubscribe(profile.id)
         dnsProxy.stop()
+        registeredAs = nil // no record, no name taken
+        nameTaken = false
         controlRelay?.stop()
         controlRelay = nil
         for pair in tunnelRelays.values {
@@ -873,7 +874,8 @@ final class ProxyBridge: ObservableObject {
         }
         unrecognizedSince = nil // recognized after all
         // Not before dns-sd says the name is ours: until then, what is reported for it can be another record's.
-        if self.udid == nil, registeredAs != profile.instanceName {
+        // Nor is the share's device matched with it, a UDID saved from elsewhere (device control's pairing) or not.
+        if self.udid == nil || wiredIdentity?.unconfirmed != nil, registeredAs != profile.instanceName {
             log(
                 registeredAs == nil
                     ? "not learning UDID \(udid) yet: dns-sd hasn't said our record is registered under its name"
@@ -1120,8 +1122,10 @@ final class ProxyBridge: ObservableObject {
         if env.localNetworkDenied() {
             detail = detail.isEmpty ? LocalNetwork.advice : detail + " — " + LocalNetwork.advice
         }
-        if nameTaken, let got = registeredAs {
-            let mine = "Bonjour name taken on this network (another Mac bridging it here?): ours is \(got)"
+        if nameTaken {
+            let mine = "Bonjour name taken on this network (another Mac bridging it here?)" + (registeredAs.map {
+                ": ours is \($0)"
+            } ?? "")
             detail = detail.isEmpty ? mine : detail + " — " + mine
         }
         if pingsNotRun >= 2, s == .error {
@@ -1235,13 +1239,18 @@ final class ProxyBridge: ObservableObject {
 
     /// Waiting for a minute with the record up usually means remotepairingd
     /// gave up on this device ("Not attempting to reconnect…"). Re-announce.
-    private func renewIfStuck() {
+    func renewIfStuck() { // internal for tests
         guard state.isActive else { stuckRenewals = 0
             return
         }
         switch link {
         case .wifi, .cellular:
             stuckRenewals = 0
+            if needsItsName {
+                log("Bonjour name taken for 60s — re-announcing to get it back")
+                renewRecord()
+                return
+            }
             // Held up by the tunnel alone, on Wi‑Fi: remotepairingd stopped dialing the control
             // channel, and a new tunnel needs it. Nudge it as a waiting bridge would. Not on
             // cellular, where 49152 doesn't answer anyway.
@@ -1262,7 +1271,8 @@ final class ProxyBridge: ObservableObject {
         case .waiting, .paused:
             break
         }
-        guard env.now().timeIntervalSince(lastRenewal) > 60 else { return }
+        // `lastRenewal` starts over each time a channel closes; asking for the name doesn't wait for that.
+        guard env.now().timeIntervalSince(lastRenewal) > 60 || needsItsName else { return }
         lastRenewal = env.now()
         // Paused on cellular: re-registering every minute would only churn (and a failed
         // re-register restarts the bridge). A cheap look at its port instead; once it answers
@@ -1547,8 +1557,9 @@ final class ProxyBridge: ObservableObject {
     private func recordRegistered(_ got: String, gen: Int) {
         guard gen == generation else { return }
         registeredAs = got
-        guard nameTaken != saidTaken else { return }
-        saidTaken = nameTaken
+        let taken = got != profile.instanceName
+        guard taken != nameTaken else { return }
+        nameTaken = taken
         log(
             nameTaken
                 ? "Bonjour name \(profile.instanceName) is taken on this network (another Mac bridging \(profile.displayName) here?) — ours was registered as \(got)"
@@ -1559,15 +1570,18 @@ final class ProxyBridge: ObservableObject {
 
     /// What dns-sd last said our record was registered as; nil from a start or renew until it says.
     private var registeredAs: String?
-    private var saidTaken = false
-    private var nameTaken: Bool {
-        registeredAs.map {
-            $0 != profile.instanceName
-        } ?? false
+    /// Through a renew too, until dns-sd says otherwise: the other record may still be there.
+    private var nameTaken = false
+    private var nameAsked = Date.distantPast
+    /// Over USB, a taken name keeps the shared device unconfirmed, and no tunnel is relayed whatever channel
+    /// is open: the name is asked for again every minute, as the other record may have gone.
+    private var needsItsName: Bool {
+        nameTaken && wiredIdentity?.unconfirmed != nil && env.now().timeIntervalSince(nameAsked) > 60
     }
 
     private func renewRecord() {
         registeredAs = nil
+        nameAsked = env.now()
         dnsProxy.renew()
     }
 

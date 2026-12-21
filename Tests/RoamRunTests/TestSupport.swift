@@ -214,7 +214,9 @@ final class Counter: @unchecked Sendable {
 
     func renew() {
         renewed += 1
-        onRegistered?(name)
+        if !quiet {
+            onRegistered?(name)
+        }
     }
 
     func previousExited() async -> Bool {

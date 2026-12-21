@@ -1009,9 +1009,84 @@ private let wiredPad = "00008132-000A00000000A001", wiredPhone = "00008150-000B0
     #expect(rig.bridge.state.isActive && rig.bridge.autoRetry)
     rig.sight(wiredPad)
     #expect(rig.saved.isEmpty && rig.bridge.udid == nil)
+    rig.bridge.onTunnelPortDiscovered(freeBase(in: 39700 ... 39990), localIP: "127.0.0.1")
+    #expect(rig.bridge.coveredPortsForTests.count == 1) // still not confirmed
     rig.record.onRegistered?(name)
     rig.sight(wiredPad)
     #expect(rig.saved == [wiredPad] && rig.bridge.udid == wiredPad)
+}
+
+/// Asked for again, a taken name isn't ours until dns-sd says so: "identity nil" reported for it in between,
+/// at one renew and the next, is still the other record's. Nor does a channel that comes and goes put the asking off.
+@MainActor @Test func aTakenNameStaysTakenThroughARenew() async {
+    let rig = WiredRig(sharing: wiredPad)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    let name = rig.bridge.profile.instanceName
+    rig.record.onRegistered?("\(name) (2)")
+    rig.record.quiet = true // dns-sd hasn't said yet
+    for n in 1 ... 2 {
+        rig.share.now += 40
+        rig.bridge.setLinkForTests(.wifi)
+        rig.bridge.setLinkForTests(.waiting) // closed again: that starts lastRenewal over
+        rig.share.now += 25
+        rig.bridge.renewIfStuck()
+        #expect(rig.record.renewed == n)
+        rig.bridge.setLinkForTests(.wifi) // the status is written meanwhile
+        #expect(StatusFile.read(in: rig.dir, live: { _ in
+            true
+        })[rig.bridge.profile.id]?.detail.contains("Bonjour name taken") == true)
+        rig.watcher.subscribers[rig.bridge.profile.id]?.onUnrecognized(name)
+        #expect(rig.bridge.state.isActive && rig.bridge.autoRetry)
+        rig.record.onRegistered?("\(name) (2)")
+    }
+}
+
+/// Device control's pairing saves the UDID while the name is taken: the share's device is still
+/// unconfirmed, and another record's device stops nothing.
+@MainActor @Test func aTakenNameRefutesNoShareOnceTheUDIDIsSavedFromElsewhere() async {
+    let rig = WiredRig(sharing: wiredPad)
+    defer { rig.done() }
+    await rig.bridge.start(.manual)
+    rig.record.onRegistered?("\(rig.bridge.profile.instanceName) (2)")
+    rig.bridge.memory.adopt(wiredPad)
+    rig.sight(wiredPhone)
+    rig.share.now += 25
+    rig.sight(wiredPhone)
+    #expect(rig.bridge.state.isActive && rig.bridge.autoRetry)
+}
+
+/// No tunnel is relayed over USB before the share's device is confirmed, which a taken name prevents:
+/// the name is asked for again though a channel is open. Its record gone, the bridge no longer says the name is taken.
+@MainActor @Test func aUSBBridgeAsksForItsTakenNameAgain() async {
+    let rig = WiredRig(sharing: wiredPad)
+    defer { rig.done() }
+    func note() -> Bool {
+        StatusFile.read(in: rig.dir, live: { _ in
+            true
+        })[rig.bridge.profile.id]?.detail.contains("Bonjour name taken") == true
+    }
+    let taken = "\(rig.bridge.profile.instanceName) (2)"
+    await rig.bridge.start(.manual)
+    rig.record.onRegistered?(taken)
+    rig.bridge.setLinkForTests(.cellular) // a link up, without what re-announces on Wi‑Fi anyway
+    rig.bridge.renewIfStuck()
+    #expect(rig.record.renewed == 0 && note()) // not before a minute
+    rig.share.now += 61
+    rig.bridge.renewIfStuck()
+    #expect(rig.record.renewed == 1) // and the fake's renew gets the name
+    rig.sight(wiredPad)
+    #expect(rig.saved == [wiredPad])
+    rig.record.onRegistered?(taken)
+    rig.share.now += 61
+    rig.bridge.renewIfStuck()
+    #expect(rig.record.renewed == 1) // confirmed: its tunnels work, and a renew could cut a session
+    #expect(note())
+    rig.record.onExit?(1) // dns-sd died: no record, so no name taken either
+    #expect(await eventuallyOnMain {
+        rig.bridge.status == .error
+    })
+    #expect(!note())
 }
 
 /// After a share of another device stopped the bridge, the share's word is gone: when the right
