@@ -22,19 +22,26 @@ bounded.
   (`rr-<id>.roamrun.local`) is fixed too, so someone on the same network could
   notice the device is paired with this Mac — on every network the Mac joins,
   e.g. a café's if you bridge from a laptop. Bridges stand aside (publish
-  nothing) while the device is on the Mac's own network.
+  nothing) while the device is on the Mac's own network, except a bridge through
+  another Mac's USB share (`roamrun up --via`, or a device whose saved connection
+  is USB on another Mac), which keeps publishing there.
 - **It listens for TCP on the Mac's LAN interface (en0 unless chosen otherwise in
   Settings › Network).** A bridge's relay accepts
   a connection only if it comes from this Mac's own address (so any local process
   qualifies, as it could reach the device's Tailscale address anyway) — anything
   else is dropped immediately. It forwards bytes unchanged to the device's Tailscale (or
-  manually entered) address and never reads, stores or alters them.
-- **Three commands take a connection from another host, each only while it runs:**
-  `roamrun pair introduce`, from the device's LAN, and `roamrun pair xcode --with`
-  and `roamrun pair control --with`, from one Mac of the tailnet (the next point,
-  and the one on device control below). `pair introduce` lets a Mac that was never on the
-  device's network pair with it: for five minutes at most it announces that Mac's
-  offer to pair on this Mac's LAN interface — on that one interface, or not at all —
+  manually entered) address, or over a USB share to the Tailscale address of the
+  Mac with the cable, and never reads, stores or alters them. No data, the
+  device's UDID included, goes to that Mac unless the connection leaves by a VPN
+  interface with a Tailscale address (100.64.0.0/10): with Tailscale off, its address
+  is dialed on the local network, where another machine could answer.
+- **Four commands take a connection from another host, each only while it runs:**
+  `roamrun pair introduce`, from the device's LAN, and `roamrun pair xcode --with`,
+  `roamrun pair control --with` and `roamrun share --allow`, from one Mac of the tailnet
+  (the next point, the one on device control, and the one on USB sharing below).
+  `pair introduce` lets a Mac that was never on the device's network pair with it:
+  for five minutes at most it announces that Mac's offer to pair on this Mac's LAN
+  interface — on that one interface, or not at all —
   and relays what connects to the port it opens there to that Mac's pairing port,
   over the tailnet. What to know:
   - Nothing can ask for it. RoamRun listens for no such request; a person (or an
@@ -394,6 +401,22 @@ bounded.
   tailnet.** Other tailnet members can connect, but pair verification and the
   pair-derived tunnel keys reject them. On a shared tailnet, restrict access to
   the device with Tailscale Grants / ACLs.
+- **`roamrun share <udid> --allow <Mac>` lets one Mac of the tailnet reach a USB
+  device.** Until Ctrl-C it listens on TCP port 42177 of this Mac's Tailscale IPv4
+  address, and only there. Each connection must come from the allowed Mac's address,
+  and Tailscale (`tailscale whois`) must say that address is that Mac's now; when
+  Tailscale can't say, the connection is refused. Refusals are printed and logged.
+  The allowed Mac reaches the device's USB address on two kinds of port alone: the
+  RemotePairing port the device advertises over USB (looked up with Bonjour on that
+  interface), and, while a pairing session through the share is open or closed less
+  than 30 seconds ago, other ports of 49152 and above, which is where the device's
+  tunnels listen. Lockdown (62078), RemoteServiceDiscovery (58783) and ports below
+  49152 are always refused. Asked, the share tells that Mac which device it shares
+  (its UDID) and its RemotePairing port. Bytes go through unchanged: pairing and the
+  tunnel's encryption are between that Mac and the device, as over Wi‑Fi. Pairing
+  still needs that Mac to be paired with the device already; the share pairs nothing.
+  On a tailnet whose access rules are restrictive, allow TCP 42177 from that Mac to
+  this one.
 - **Others can interrupt a bridge, not take it over.** Someone on the same
   network can replay the advertised record to make a bridge believe the device
   is home and stand aside; a local process can flood the relay (connections are

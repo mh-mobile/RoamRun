@@ -341,6 +341,9 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(CLI.tailscaleNeeded(phone, live: nil, checkAll: true))
     #expect(!CLI.tailscaleNeeded(phone, live: nil, checkAll: false))
     #expect(!CLI.tailscaleNeeded(profile("iPad", provider: "manual"), live: entry(.ready), checkAll: false))
+    var wired = profile("iPad", provider: "manual") // its VPN is another; the USB share is on Tailscale
+    wired.wiredPeer = WiredPeer(host: "100.64.0.20")
+    #expect(CLI.tailscaleNeeded(wired, live: nil, checkAll: true))
 }
 
 @Test func aStatusProbeGetsOnlyTheTimeTheWaitHasLeft() {
@@ -808,4 +811,12 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(try CLI.placeSkill(skill, in: fresh, uninstall: true) == "Removed \(fresh.path)/SKILL.md")
     #expect(!fm.fileExists(atPath: fresh.path))
     #expect(try CLI.placeSkill(skill, in: foreign, uninstall: true).hasSuffix("no RoamRun skill there"))
+    // One that can't be removed throws, so that init says it and exits 1 (#278).
+    let locked = root.appendingPathComponent("locked/roamrun")
+    _ = try CLI.placeSkill(skill, in: locked, uninstall: false)
+    try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+    defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+    #expect(throws: (any Error).self) {
+        try CLI.placeSkill(skill, in: locked, uninstall: true)
+    }
 }

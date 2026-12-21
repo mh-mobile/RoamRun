@@ -282,7 +282,9 @@ private func echo(_ conn: NWConnection, _ payload: Data) async -> Data? {
 }
 
 /// A started relay on a free local port (random, retried if taken).
+/// `usbShare`: a USB share's port on this Mac, dialed in place of `upstream` (then the device's port).
 private func startedRelay(upstream: UInt16, spare: Bool = false, cap: Int = Relay.maxConnections,
+                          usbShare: UInt16? = nil,
                           clock: @escaping @Sendable () -> UInt64 = {
                               Relay.continuousNow()
                           },
@@ -291,7 +293,12 @@ private func startedRelay(upstream: UInt16, spare: Bool = false, cap: Int = Rela
     var lastError: Error?
     for _ in 0 ..< 10 {
         let r = Relay(localIP: "127.0.0.1", localPort: UInt16.random(in: 40000 ... 49000), remoteIP: "127.0.0.1",
-                      remotePort: upstream, spare: spare, cap: cap, clock: clock, onPair: onPair)
+                      remotePort: upstream, spare: spare, cap: cap,
+                      wiredPeer: usbShare.map { _ in
+                          WiredPeer(host: "127.0.0.1")
+                      },
+                      wiredPort: usbShare ?? WiredPeer.port, udid: "00008150-0000000000000001",
+                      clock: clock, onPair: onPair)
         do { try await r.start()
             return r
         } catch { lastError = error }
@@ -375,6 +382,32 @@ extension TimingSensitive {
                 }
             }
             #expect(relay.heldOffTotal == 3) // one of the four was dialed
+        }
+
+        /// A USB share that is up without the device answers, then turns the request down: held
+        /// like the device's own refusal, not dialed again for every connection.
+        @Test func aUSBShareThatTurnsTheRequestDownIsDialedOnlyOnceAHold() async throws {
+            let share = try EchoServer() // the request echoed back isn't the zero byte that accepts it
+            let port = await share.start()
+            defer { share.stop() }
+            let now = OSAllocatedUnfairLock<UInt64>(initialState: 1_000_000_000)
+            let relay = try await startedRelay(upstream: 49152, usbShare: port, clock: {
+                now.withLock {
+                    $0
+                }
+            })
+            defer { relay.stop() }
+            for _ in 0 ..< 3 {
+                let got = await roundTrip(port: relay.localPort, payload: Data("hi".utf8), timeout: 8)
+                #expect(got == nil || got?.isEmpty == true)
+            }
+            #expect(share.accepted == 1)
+            #expect(relay.heldOffTotal == 2)
+            now.withLock {
+                $0 += UInt64((Relay.upstreamHold + 1) * 1e9)
+            }
+            _ = await roundTrip(port: relay.localPort, payload: Data("hi".utf8), timeout: 8)
+            #expect(share.accepted == 2) // the hold is over: dialed again
         }
 
         @Test func aTunnelRelayDialsEveryTime() async throws {
