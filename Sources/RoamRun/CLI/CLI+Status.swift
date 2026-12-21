@@ -332,22 +332,38 @@ extension CLI {
     }
 
     /// Whether doctor fails without Tailscale for this device: one entered by IP (another mesh VPN)
-    /// doesn't use it, one not checked or on this Wi‑Fi doesn't need it now (Xcode reaches it directly).
+    /// doesn't use it unless its route is another Mac's USB, one not checked or on this Wi‑Fi doesn't need
+    /// it now (Xcode reaches it directly).
     nonisolated static func tailscaleNeeded(_ p: DeviceProfile, live: StatusFile.Entry?, checkAll: Bool) -> Bool {
-        p.providerID == MeshProvider.tailscale.rawValue && (checkAll || live != nil) && live?.kind != .local
+        let wired = live.map(\.wiredPeer) ?? p.wiredPeer
+        return (p.providerID == MeshProvider.tailscale.rawValue || wired != nil)
+            && (checkAll || live != nil) && live?.kind != .local
     }
 
     /// What doctor checks between this Mac and a device. A bridge over USB is checked through
-    /// its share, with or without a UDID: never on the device's VPN, which it doesn't use.
+    /// its share, with or without a UDID: never on the device's VPN, which it doesn't use. The
+    /// saved route counts while no bridge runs.
     enum DoctorPath: Equatable {
         case usb(WiredPeer), onThisWiFi, vpn
     }
 
-    nonisolated static func doctorPath(_ live: StatusFile.Entry?) -> DoctorPath {
-        if let wired = live?.wiredPeer {
+    nonisolated static func doctorPath(_ live: StatusFile.Entry?, saved: WiredPeer?) -> DoctorPath {
+        if let wired = live.map(\.wiredPeer) ?? saved {
             return .usb(wired)
         }
         return live?.kind == .local ? .onThisWiFi : .vpn
+    }
+
+    /// The port doctor asks a share for: the one it says the device is on now, as the bridge takes it
+    /// (the share refuses the old one), unless it serves another device.
+    nonisolated static func usbPort(_ answer: WiredAnswer?, known: String?, saved: UInt16) -> UInt16 {
+        sharesAnother(answer, known: known) ? saved : answer?.pairingPort ?? saved
+    }
+
+    /// Whether the share serves a device that isn't this one.
+    nonisolated static func sharesAnother(_ answer: WiredAnswer?, known: String?) -> Bool {
+        guard let answer, let known else { return false }
+        return WiredRequest.identity(known) != WiredRequest.identity(answer.udid)
     }
 
     /// Doctor's line for a USB bridge's port. `shared`: no UDID is known yet and the share gave
@@ -505,27 +521,27 @@ extension CLI {
                 continue
             }
             // On this Wi‑Fi Xcode reaches the device directly: the VPN path doesn't matter.
-            switch doctorPath(live[p.id]) {
+            switch doctorPath(live[p.id], saved: p.wiredPeer) {
             case .usb(let wired):
                 let fix = "Keep USB sharing on that Mac, with this Mac allowed, and the iPhone connected and unlocked."
                 let known = live[p.id]?.udid ?? p.udid
                 // No UDID yet: the share's own, for this check alone. The bridge matches it to this Mac's pairing.
                 let answer = await wired.ask()
                 let shared = known == nil ? answer?.udid : nil
-                if let answer, let port = answer.pairingPort, port != p.remotePairingPort,
-                   known.map({
-                       WiredRequest.identity($0) == WiredRequest.identity(answer.udid)
-                   }) ?? true
-                {
+                let port = usbPort(answer, known: known, saved: p.remotePairingPort)
+                if port != p.remotePairingPort {
                     note(
                         "USB via \(wired.host): the device advertises RemotePairing on port \(port) there, not \(p.remotePairingPort) — the bridge takes it when it next looks for the device"
                     )
                 }
-                if let udid = known ?? shared {
-                    let open = await wired.check(udid: udid, port: p.remotePairingPort)
+                if let known, sharesAnother(answer, known: known) {
+                    check(false, "USB via \(wired.host): the share there serves another device",
+                          fix: "Stop that share, then run on that Mac `roamrun share \(known) --allow <this Mac>`, with this device connected and unlocked.")
+                } else if let udid = known ?? shared {
+                    let open = await wired.check(udid: udid, port: port)
                     check(
                         open,
-                        usbLine(via: wired.host, port: p.remotePairingPort, open: open, shared: shared),
+                        usbLine(via: wired.host, port: port, open: open, shared: shared),
                         fix: fix
                     )
                 } else {

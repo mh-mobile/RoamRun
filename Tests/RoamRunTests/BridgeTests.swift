@@ -742,7 +742,7 @@ func aWiredBridgeUsesOnlyItsSelectedUSBRoute(reachable: Bool, saved: Bool) async
     }
     p.udid = phoneA
     let peer = WiredPeer(host: "127.0.0.1")
-    p.wiredPeer = saved ? peer : nil
+    p.wiredPeer = saved ? peer : WiredPeer(host: "100.64.0.30") // --via goes before another saved route
     let bridge = ProxyBridge(profile: p, statusDir: dir, statusLive: { _ in
         true
     }, env: env, wiredPeer: saved ? nil : peer)

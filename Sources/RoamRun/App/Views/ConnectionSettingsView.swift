@@ -72,19 +72,27 @@ struct ConnectionSettingsView: View {
                     )
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                     if let message = coordinator.tailscaleError {
-                        Text(message).font(.callout).foregroundStyle(.orange)
+                        Text(message)
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             } else {
                 Text("Reach the device through its own VPN connection. On the same Wi‑Fi, Xcode connects directly.")
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text("The connection is remembered. Changing it reconnects a running bridge.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let error {
-                Text(error).font(.callout).foregroundStyle(.red)
+                Text(error)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Divider()
             HStack {
@@ -117,6 +125,9 @@ struct ConnectionSettingsView: View {
         .frame(width: 510)
         .disabled(saving)
         .interactiveDismissDisabled(saving)
+        .onChange(of: chosen) { _ in
+            error = nil
+        }
         .onAppear {
             coordinator.refreshTailscale()
         }
