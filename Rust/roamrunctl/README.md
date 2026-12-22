@@ -314,8 +314,17 @@ relay's then go through its `CONNECT`. `HTTPS_PROXY` and the like are never read
 [the reference](../../docs/roamrunctl-reference.md#through-an-http-proxy-roamrunctl_proxy).
 
 An optional [agent skill](https://github.com/mh-mobile/RoamRun/tree/main/skills/roamrunctl)
-provides instructions: `npx skills add mh-mobile/RoamRun`. Installing the skill does not
-register or start the MCP server.
+provides instructions. It is one text file, `SKILL.md`, in the archives on the
+[releases page](https://github.com/mh-mobile/RoamRun/releases) (the `curl` commands above for Linux
+and macOS take only the binary out of them). Read it, then copy it into your agent's skills
+folder as `roamrunctl/SKILL.md`; to remove it, delete that `roamrunctl` folder. Or take it from GitHub
+at the version `roamrunctl --version` prints (without `#v…`, it is whatever `main` holds that day):
+
+```sh
+npx skills add "mh-mobile/RoamRun#v<version>" --skill roamrunctl
+```
+
+Installing the skill does not register or start the MCP server.
 
 ### The key file (A)
 

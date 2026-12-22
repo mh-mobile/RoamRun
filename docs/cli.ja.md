@@ -75,10 +75,13 @@ UDID は `roamrun status <name>` で確かめられます。XCUITest を土台�
 Claude Code、Codex、Cursor などのエージェントは、RoamRun を使ってビルド、インストール、デバッグを行えます。使い方は、スキルでエージェントに教えます。
 
 ```sh
+roamrun init --print                          # 入れる前に読む。スキルの中身を表示するだけで、何も追加しない
 roamrun init                                  # ~ にあるエージェントすべてにスキルを入れる（.claude、.codex、.cursor、.gemini、.copilot、.devin）
 roamrun init --client claude                  # 指定したエージェントだけに入れる（--client は繰り返し指定できる）
 roamrun init --output-dir .claude/skills      # 指定したフォルダに入れる（.claude/skills/roamrun/SKILL.md になる）
 ```
+
+スキルはテキストファイル 1 つで、RoamRun の使い方と注意点、実行するコマンドが書いてあります。エージェントがコマンドを実行できるかどうかは、エージェント側の許可の設定で決まります。`init` はこのファイルを書き込むだけで、何も実行しません。`~` にあるエージェントのフォルダから削除するには、`roamrun init --uninstall` を実行します。
 
 `--output-dir` は、プロジェクトのスキルフォルダに入れたいときや、一覧にないエージェントで使いたいときに指定します。相対パスは、いまいるディレクトリから数えます。指定できるフォルダは 1 回に 1 つです。そのフォルダからスキルを消すには、`roamrun init --output-dir <dir> --uninstall` を実行します。
 
@@ -88,4 +91,4 @@ roamrun init --output-dir .claude/skills      # 指定したフォルダに入�
 gh skill install mh-mobile/RoamRun roamrun --pin "v$(roamrun --version | cut -d" " -f2)"
 ```
 
-スキルが扱うのは、デバイスの接続とスクリーンショットです。接続では、`roamrun up <name> -d` のあと、`roamrun status <name> --wait 60 --json` で UDID を取得します。デバイスのロック解除のように、人にしかできない作業も含みます。終了コードは、使える状態なら 0、使えないか失敗なら 1、使い方の誤りなら 2 です。
+スキルは、デバイスの接続、スクリーンショット、画面を見ながらの操作、OTA でのインストール、離れた Mac のペアリングを扱います。接続では、`roamrun up <name> -d` のあと、`roamrun status <name> --wait 60 --json` で UDID を取得します。デバイスのロック解除のように、人にしかできない作業についても書いてあります。終了コードは、使える状態なら 0、使えないか失敗なら 1、使い方の誤りなら 2 です。

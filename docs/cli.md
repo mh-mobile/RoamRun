@@ -127,10 +127,15 @@ Claude Code, Codex, Cursor and other agents can build, install and debug through
 teaches them how:
 
 ```sh
+roamrun init --print                          # read the skill first: prints it, adds nothing
 roamrun init                                  # add the skill to every agent found in ~ (.claude, .codex, .cursor, .gemini, .copilot, .devin)
 roamrun init --client claude                  # or only to the ones you name (repeat --client)
 roamrun init --output-dir .claude/skills      # or in a folder you name: .claude/skills/roamrun/SKILL.md
 ```
+
+The skill is one text file: how to use RoamRun, what to watch for, and the commands to run. Whether
+your agent may run them is decided by the agent's own permission settings. `init` writes that file and runs nothing.
+`roamrun init --uninstall` removes it from the agents' folders in `~`.
 
 `--output-dir` is for a project's skills folder, or for an agent that isn't on the list. A relative
 path is from the current directory, and it is given once. `roamrun init --output-dir <dir> --uninstall`
@@ -143,5 +148,6 @@ put there with `--output-dir`, run the same command again. If another tool manag
 example `gh skill install mh-mobile/RoamRun roamrun --pin "v$(roamrun --version | cut -d" " -f2)"`.
 
 The skill covers connecting the device (`roamrun up <name> -d`, then `roamrun status <name> --wait 60 --json`
-for the UDID), screenshots, and what only a person can do, such as unlocking the device. Exit codes
+for the UDID), screenshots, and what only a person can do, such as unlocking the device. It also
+covers seeing and operating the device, over-the-air installs and pairing a far Mac. Exit codes
 are 0 for ready, 1 for not ready or failed, and 2 for a usage error.

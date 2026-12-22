@@ -211,7 +211,15 @@ export ROAMRUNCTL_PROXY=http://127.0.0.1:1056
 
 すると、デバイスへの接続と relay への接続が、そのプロキシの `CONNECT` を通ります。`HTTPS_PROXY` などは読みません。Xcode Cloud については [docs/xcode-cloud.ja.md](../../docs/xcode-cloud.ja.md) にあります。細かいことは、[リファレンス](../../docs/roamrunctl-reference.ja.md#http-プロキシを通すroamrunctl_proxy)にあります。
 
-エージェントに使い方を教える[スキル](https://github.com/mh-mobile/RoamRun/tree/main/skills/roamrunctl)も用意しています（`npx skills add mh-mobile/RoamRun`）。スキルを入れても、MCP サーバーの登録や起動は行われません。
+エージェントに使い方を教える[スキル](https://github.com/mh-mobile/RoamRun/tree/main/skills/roamrunctl)も用意しています。スキルは `SKILL.md` というテキストファイル 1 つで、[リリースページ](https://github.com/mh-mobile/RoamRun/releases)のアーカイブに入っています（上の `curl` を使う手順では、バイナリしか取り出しません）。中身を読んでから、エージェントのスキルフォルダに `roamrunctl/SKILL.md` としてコピーしてください。削除するときは、その `roamrunctl` フォルダを消します。
+
+GitHub から入れることもできます。`<version>` には、`roamrunctl --version` で表示されるバージョンを指定します。`#v…` を付けないと、その時点の `main` の内容が入ります。
+
+```sh
+npx skills add "mh-mobile/RoamRun#v<version>" --skill roamrunctl
+```
+
+スキルを入れても、MCP サーバーの登録や起動は行われません。
 
 ### 鍵のファイル（A）
 

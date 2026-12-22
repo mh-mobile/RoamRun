@@ -513,7 +513,7 @@ extension CLI {
             case .keptOut:
                 check(false,
                       "Device control: this process isn't allowed to reach the RoamRun app",
-                      fix: "A sandbox around it keeps it from the app's socket (the app may well be running). Run roamrun outside the sandbox, or use the MCP tools (`roamrun mcp`).",
+                      fix: "A sandbox around it keeps it from the app's socket (the app may well be running). Ask the user which they want: roamrun allowed to run outside the sandbox, or the MCP tools (`roamrun mcp`) added to the agent.",
                       warnOnly: true)
             }
             if !checkAll, live[p.id] == nil {

@@ -88,7 +88,7 @@ enum DeviceControlWire {
             case .noApp: "the RoamRun app isn't running"
             case .message(let m), .notSent(let m): m
             case .keptOut(let why):
-                "this process isn't allowed to reach the RoamRun app (\(why)): it runs in a sandbox that keeps it from the app's socket. Run the command outside the sandbox, or use the MCP tools (`roamrun mcp`, started by the agent itself)"
+                "this process isn't allowed to reach the RoamRun app (\(why)): it runs in a sandbox that keeps it from the app's socket. Ask the user which they want: roamrun allowed to run outside the sandbox, or the MCP tools (`roamrun mcp`) added to the agent"
             }
         }
     }
