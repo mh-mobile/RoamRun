@@ -19,13 +19,14 @@ use crate::http::{self, Allow};
 use crate::tailscale::Whois;
 
 const PAGE: &str = include_str!("view.html");
-/// Connections at once, and from one address.
-const AT_ONCE: usize = 12;
+/// Connections at once, and from one address (more in tests: theirs all come from one, faster than ended ones are
+/// let go of on a busy machine).
+const AT_ONCE: usize = if cfg!(test) { 128 } else { 12 };
 /// How long an agent's look waits for a whole key frame from the stream (asked for, at most each 1.05 s; a stream
 /// that starts gives its first within some seconds) before the device is asked for its picture instead.
 const LOOK_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(8) };
 /// A page takes two (its picture and its sound), an MCP client two or three at once.
-const FROM_ONE: usize = 6;
+const FROM_ONE: usize = if cfg!(test) { 64 } else { 6 };
 /// For a request's head, each read and all of it; for a viewer's first message, or an MCP request's body, the same,
 /// counted from the connection's start: a caller not yet let in doesn't keep a connection longer.
 const HEAD_WITHIN: Duration = if cfg!(test) { Duration::from_secs(3) } else { Duration::from_secs(10) };

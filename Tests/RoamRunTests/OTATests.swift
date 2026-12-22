@@ -10,7 +10,11 @@ import Network
 /// the parts that were rewritten with nothing exercising them.
 /// Sends `request` raw, reads until the server closes, returns what came back.
 private func ask(_ port: UInt16, _ request: String, hold: TimeInterval = 0) async -> String? {
-    let conn = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+    // A new local port each time. Left to itself, NWConnection can take one it had with this port moments ago, when
+    // the port was a client's: "Address already in use", and it waits for good.
+    let params = NWParameters.tcp
+    params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+    let conn = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!, using: params)
     defer { conn.cancel() }
     conn.start(queue: .global())
     // A server that neither answers nor closes: the read below ends with the connection.
