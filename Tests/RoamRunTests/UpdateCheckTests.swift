@@ -109,7 +109,7 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
 }
 
 @MainActor @Test func noRequestIsMadeWithTheSettingOff() async throws {
-    let suite = "roamrun-update-test-\(UUID().uuidString)"
+    let suite = scratchSuite()
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let calls = Counter()
@@ -142,7 +142,7 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
 }
 
 @MainActor @Test func aFailedAutomaticCheckShowsNothing() async throws {
-    let suite = "roamrun-update-test-\(UUID().uuidString)"
+    let suite = scratchSuite()
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(true, forKey: UpdateCheck.automaticKey)
@@ -159,7 +159,7 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
 }
 
 @MainActor @Test func aCheckThatSentNothingIsDueAgain() async throws {
-    let suite = "roamrun-update-test-\(UUID().uuidString)"
+    let suite = scratchSuite()
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(true, forKey: UpdateCheck.automaticKey)
@@ -176,7 +176,7 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
 }
 
 @MainActor @Test func askingDuringAnAutomaticCheckGetsItsAnswer() async throws {
-    let suite = "roamrun-update-test-\(UUID().uuidString)"
+    let suite = scratchSuite()
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(true, forKey: UpdateCheck.automaticKey)
@@ -187,4 +187,10 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
     #expect(checker.checkNow() == nil) // one request, not two
     await automatic.value
     #expect(calls.value == 1 && checker.lastAnswer == .success(.upToDate))
+}
+
+/// A path, not a name: a suite by name leaves its emptied file in ~/Library/Preferences after every run, even after
+/// removePersistentDomain. One by path is kept beside it, here in the temporary directory.
+private func scratchSuite() -> String {
+    FileManager.default.temporaryDirectory.appending(path: "roamrun-update-test-\(UUID().uuidString)").path
 }
