@@ -224,14 +224,24 @@ extension TimingSensitive {
             let echo = try await EchoListener.start()
             defer { echo.listener.cancel() }
             let peer = WiredPeer(host: "127.0.0.1")
-            #expect(await peer.ask(port: echo.port, through: { _ in
-                false
-            }) == nil)
-            #expect(await peer.check(udid: wiredUDID, port: 49152, sharePort: echo.port, through: { _ in
-                false
-            }) == false)
+            let asked = Counter(), checked = Counter()
+            func outside(_ consulted: Counter) -> WiredPeer.Tunnel {
+                { _ in
+                    consulted.bump()
+                    return false
+                }
+            }
+            // On a busy Mac one can end at its 6 s limit, not connected yet: that shows nothing, so again.
+            for _ in 0 ..< 5 where asked.value == 0 {
+                #expect(await peer.ask(port: echo.port, through: outside(asked)) == nil)
+            }
+            for _ in 0 ..< 5 where checked.value == 0 {
+                #expect(await peer
+                    .check(udid: wiredUDID, port: 49152, sharePort: echo.port, through: outside(checked)) == false)
+            }
+            #expect(asked.value > 0 && checked.value > 0)
             #expect(try await eventually {
-                echo.ended.value == 2
+                echo.ended.value >= 2 && echo.ended.value == echo.accepted.value
             })
             #expect(echo.heard.value == 0)
         }

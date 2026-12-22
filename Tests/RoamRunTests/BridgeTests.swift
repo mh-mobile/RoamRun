@@ -1177,7 +1177,7 @@ private final class World: @unchecked Sendable {
     var cli = false
     var lan: String? = "127.0.0.1"
     var advertAnswers = false
-    var pathChecks = 0
+    var pathChecks = 0, portChecks = 0
     var scan = ReachabilityProbe.PortScan.notFound
     var scans = 0
     var scannedHost = ""
@@ -1211,7 +1211,8 @@ private final class World: @unchecked Sendable {
             w.lan
         }
         e.checkTCP = { host, _ in
-            w.answering.contains(host)
+            w.portChecks += 1
+            return w.answering.contains(host)
         }
         e.ping = { _ in
             w.ping
@@ -1637,6 +1638,125 @@ func aRenamedRecordKeepsTheBridgeButLearnsNoUDID(renamed: Bool) async {
         return
     }
     #expect(said.contains("another device") && said.contains("Remove iPhone") && said.contains("add it again"))
+}
+
+enum EarlySighting: String, CaseIterable { case unrecognized, otherDevice }
+
+/// What is reported for the name before dns-sd says it is taken may be the other record's: it doesn't count
+/// towards the two that stop the bridge. Before dns-sd says the name is ours, it does.
+@MainActor @Test(arguments: EarlySighting.allCases, [true, false])
+func aSightingBeforeTheNameIsSaidTakenIsForgotten(_ c: EarlySighting, taken: Bool) async {
+    var profile = inertProfile("iPhone")
+    profile.udid = "00008130-000D00000000D004"
+    let rig = Rig(profile)
+    defer { rig.done() }
+    rig.record.quiet = true
+    await rig.bridge.start(.manual)
+    let name = rig.bridge.profile.instanceName
+    func sight() {
+        switch c {
+        case .unrecognized: rig.watcher.subscribers[rig.id]?.onUnrecognized(name)
+        case .otherDevice: rig.watcher.subscribers[rig.id]?.onDevice(name, "00008027-000E00000000E005")
+        }
+    }
+    sight()
+    if taken {
+        rig.record.onRegistered?("\(name) (2)")
+    }
+    rig.record.onRegistered?(name)
+    rig.world.now += 25
+    sight()
+    #expect(rig.bridge.state.isActive == taken && rig.bridge.autoRetry == taken)
+}
+
+/// A device's end on [::1]:`port` that says a byte to whoever connects, until its socket is closed.
+/// An NWListener refuses a port another has on 127.0.0.1.
+private func speakingDevice(onIPv6Loopback port: UInt16) -> Int32 {
+    let fd = socket(AF_INET6, SOCK_STREAM, 0)
+    var on: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+    var addr = sockaddr_in6()
+    addr.sin6_family = sa_family_t(AF_INET6)
+    addr.sin6_port = port.bigEndian
+    addr.sin6_addr = in6addr_loopback
+    let bound = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+        }
+    }
+    #expect(bound == 0 && listen(fd, 8) == 0)
+    Thread.detachNewThread {
+        var taken: [Int32] = [], on: Int32 = 1
+        while case let c = accept(fd, nil, nil), c >= 0 {
+            setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            _ = send(c, "x", 1, 0)
+            taken.append(c)
+        }
+        for c in taken {
+            close(c)
+        }
+    }
+    return fd
+}
+
+extension TimingSensitive.RelayOnLocalhost {
+    /// A device without a saved UDID isn't learned under a taken name: it is asked for again though a channel is
+    /// open, but not under a tunnel in use, and nor is its port looked at more often while paused on cellular.
+    @MainActor @Test func aBridgeWithoutAUDIDAsksForItsTakenNameAgain() async {
+        var profile = inertProfile("iPhone")
+        profile.providerIP = "::1" // the device's side, apart from the relays' own 127.0.0.1
+        let rig = Rig(profile)
+        defer { rig.done() }
+        rig.world.answering = ["::1"]
+        await rig.bridge.start(.manual)
+        let taken = "\(rig.bridge.profile.instanceName) (2)"
+        let port = freeBase(in: 39620 ... 39699) // no other test's, nor the last run's, which may not bind again yet
+        rig.record.onRegistered?(taken)
+        // The clock moves for the look alone: the bridge's own timer may run while this waits below.
+        func lookAfter(_ seconds: TimeInterval) {
+            rig.bridge.setLinkForTests(.cellular) // a link up, without what re-announces on Wi‑Fi anyway
+            rig.world.now += seconds
+            rig.bridge.renewIfStuck()
+            rig.world.now -= seconds
+            rig.bridge.setLinkForTests(.wifi)
+        }
+        lookAfter(61)
+        #expect(rig.record.renewed == 0) // a tunnel may work: not every minute
+
+        rig.watcher.subscribers[rig.id]?.onPort(port, "127.0.0.1")
+        #expect(await eventuallyOnMain {
+            rig.bridge.bindsInFlight == 0 && rig.bridge.tunnelRelayPorts.contains(port)
+        })
+        let device = speakingDevice(onIPv6Loopback: port)
+        let tunnel = NWConnection(host: "127.0.0.1", port: .init(rawValue: port)!, using: .tcp)
+        tunnel.start(queue: .global())
+        #expect(await eventuallyOnMain {
+            rig.bridge.tunnelCarriesTraffic
+        })
+        lookAfter(601)
+        #expect(rig.record.renewed == 0) // in use: a renew could cut it
+        tunnel.cancel()
+        close(device) // wakes its accept
+        #expect(await eventuallyOnMain {
+            !rig.bridge.tunnelCarriesTraffic
+        })
+        lookAfter(601)
+        #expect(rig.record.renewed == 1) // and the fake's renew gets the name
+
+        rig.record.onRegistered?(taken)
+        rig.world.answering = []
+        rig.bridge.setLinkForTests(.paused(since: rig.world.now))
+        rig.world.now += 1202 // from the look above, which was 601 ahead
+        let looked = rig.world.portChecks
+        for _ in 0 ..< 3 {
+            rig.bridge.renewIfStuck()
+        }
+        #expect(await eventuallyOnMain {
+            rig.world.portChecks > looked
+        })
+        try? await Task.sleep(for: .milliseconds(200)) // others would have begun with it
+        #expect(rig.world.portChecks == looked + 1 && rig.record.renewed == 1)
+    }
 }
 
 /// Waiting with the record up: re-announce each minute; on the third, a device the mesh

@@ -1020,15 +1020,20 @@ extension TimingSensitive.RelayOnLocalhost {
                                  }) {
             said.append($0)
         }
+        var failure: Error?
         let starting = Task { @MainActor in
-            try await standIn.start()
+            do { try await standIn.start() } catch { failure = error }
         }
-        while !listening {
-            await Task.yield()
+        guard await eventuallyOnMain({
+            listening
+        }) else {
+            stopped = true
+            Issue.record("it never listened: \(failure.map { "\($0)" } ?? "start() still waits")")
+            return
         }
         await standIn.end(.stopped)
         stopped = true
-        _ = try? await starting.value
+        await starting.value
         try await Task.sleep(for: .milliseconds(150))
         #expect(!record.announced)
         #expect(said == [.ended(.stopped, clean: true)])
