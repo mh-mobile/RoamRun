@@ -431,6 +431,7 @@ extension TimingSensitive {
     // The other port it names is never the one already taken.
     #expect(AppCoordinator.remedy(for: ["/docs"], on: 41443).hasSuffix("otaPort -int 41444"))
     #expect(AppCoordinator.remedy(for: ["/docs"], on: 41444).hasSuffix("otaPort -int 41445"))
+    #expect(AppCoordinator.remedy(for: ["/docs"], on: 41445).hasSuffix("otaPort -int 41446"))
 }
 
 @Test func onlyTheMountUnderTheNameThisNodeAnswersToNowIsOurs() {
