@@ -965,7 +965,7 @@ final class ProxyBridge: ObservableObject {
     /// lost: tearing down to look for it again would end that session.
     /// Only bytes from the device count: remotepairingd keeps writing into a tunnel
     /// whose far end is gone (phone off, Tailscale down) until TCP gives up.
-    private var tunnelCarriesTraffic: Bool {
+    var tunnelCarriesTraffic: Bool { // internal for tests
         tunnelRelays.values.contains {
             $0.openCount > 0 && $0.heardFromDevice(within: 30)
         }
@@ -1258,7 +1258,7 @@ final class ProxyBridge: ObservableObject {
         case .wifi, .cellular:
             stuckRenewals = 0
             if needsItsName {
-                log("Bonjour name taken for 60s — re-announcing to get it back")
+                log("Bonjour name still taken — re-announcing to get it back")
                 renewRecord()
                 return
             }
@@ -1285,6 +1285,7 @@ final class ProxyBridge: ObservableObject {
         // `lastRenewal` starts over each time a channel closes; asking for the name doesn't wait for that.
         guard env.now().timeIntervalSince(lastRenewal) > 60 || needsItsName else { return }
         lastRenewal = env.now()
+        nameAsked = lastRenewal // what follows may take longer than a tick to renew, or not renew
         // Paused on cellular: re-registering every minute would only churn (and a failed
         // re-register restarts the bridge). A cheap look at its port instead; once it answers
         // the device is back on Wi‑Fi, and a fresh record is what makes remotepairingd dial.
@@ -1571,6 +1572,11 @@ final class ProxyBridge: ObservableObject {
         let taken = got != profile.instanceName
         guard taken != nameTaken else { return }
         nameTaken = taken
+        if taken {
+            // Seen before dns-sd said so, they may have been the other record's.
+            unrecognizedSince = nil
+            otherDeviceSince = nil
+        }
         log(
             nameTaken
                 ? "Bonjour name \(profile.instanceName) is taken on this network (another Mac bridging \(profile.displayName) here?) — ours was registered as \(got)"
@@ -1584,10 +1590,13 @@ final class ProxyBridge: ObservableObject {
     /// Through a renew too, until dns-sd says otherwise: the other record may still be there.
     private var nameTaken = false
     private var nameAsked = Date.distantPast
-    /// Over USB, a taken name keeps the shared device unconfirmed, and no tunnel is relayed whatever channel
-    /// is open: the name is asked for again every minute, as the other record may have gone.
+    /// Until the device's UDID is confirmed (USB) or saved, a taken name is asked for again whatever channel is
+    /// open, as the other record may have gone. Every minute over USB, where no tunnel is relayed before that.
+    /// Otherwise tunnels may work: every ten, and not while one is in use, which a renew could cut.
     private var needsItsName: Bool {
-        nameTaken && wiredIdentity?.unconfirmed != nil && env.now().timeIntervalSince(nameAsked) > 60
+        guard nameTaken else { return false }
+        let since = env.now().timeIntervalSince(nameAsked)
+        return wiredIdentity?.unconfirmed != nil ? since > 60 : udid == nil && !tunnelCarriesTraffic && since > 600
     }
 
     private func renewRecord() {
