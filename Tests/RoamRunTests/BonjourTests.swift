@@ -21,6 +21,24 @@ import Testing
     #expect(args(["bridge100": "198.19.249.3"]) == record) // no interface holds it: as before
 }
 
+/// dns-sd's line for the service names the instance it got: mDNS adds " (2)" when the asked
+/// one was taken (as macOS 27 printed it for two registrations of one name). A dot stays as is.
+@Test func theRegisteredInstanceIsReadFromDNSSDsLine() {
+    func got(_ line: String) -> String? {
+        DNSServiceProxy.registeredInstance(in: line, type: "_remotepairing._tcp", domain: "local")
+    }
+    let line = { (name: String) in
+        " 2:23:28.235  Got a reply for service \(name)._remotepairing._tcp.local.: Name now registered and active"
+    }
+    #expect(got(line("6E44")) == "6E44")
+    #expect(got(line("6E44 (2)")) == "6E44 (2)")
+    #expect(got(line("rr.dot ")) == "rr.dot ")
+    #expect(got(" 2:23:28.069  Got a reply for record rr-1.roamrun.local: Name now registered and active") == nil)
+    #expect(got(" 2:23:28.235  Got a reply for service 6E44._rrtest._tcp.local.: Name now registered and active") ==
+        nil)
+    #expect(got("Registering Service 6E44._remotepairing._tcp.local host rr-1.roamrun.local port 49152") == nil)
+}
+
 /// An Apple TV waits as an Apple Vision Pro does, in the same record (as tvOS 27.2 announced it):
 /// its line reads back, and its kind is told by the model it announces or by devicectl's deviceType.
 @Test func anAppleTVWaitsAsAnAppleVisionProDoes() {
