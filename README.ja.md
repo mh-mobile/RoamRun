@@ -84,6 +84,8 @@ brew install --cask mh-mobile/tap/roamrun
 
 Homebrew を使わない場合は、[Releases](https://github.com/mh-mobile/RoamRun/releases) から dmg をダウンロードし、RoamRun を「アプリケーション」にドラッグして開きます。最初の画面で、`roamrun` コマンドをインストールするか尋ねられます。あとから入れるときは、Open RoamRun › Settings › Command line tool › Install… を使います。
 
+アプリの公式の入手先は、Homebrew の `mh-mobile/tap` と、このリポジトリの Releases です。
+
 ### 2. デバイスをこの Mac と一度ペアリングする
 
 この Mac の Xcode からデバイスでアプリを実行できているなら、この手順は飛ばせます。
@@ -158,7 +160,9 @@ Claude Code、Codex、Cursor などのエージェントは、RoamRun を使っ�
 roamrun init
 ```
 
-RoamRun をアップデートしたら、バージョンをそろえるためにもう一度実行してください。詳しくは [docs/cli.ja.md](docs/cli.ja.md#ai-エージェントから使う) にあります。
+スキルは `SKILL.md` というテキストファイル 1 つで、追加しただけでは何も実行されません。`roamrun init --print` を使うと、追加せずに中身を読めます。削除するには `roamrun init --uninstall` を実行します。
+
+RoamRun をアップデートしたら、バージョンをそろえるために `roamrun init` をもう一度実行してください。詳しくは [docs/cli.ja.md](docs/cli.ja.md#ai-エージェントから使う) にあります。
 
 [デバイス操作](#デバイスの画面を見て操作する)を設定してオンにすると、スキルを入れたエージェントは `roamrun look` や `roamrun tap` を実行できます。MCP のツールも使わせるには、次の順に設定します。
 

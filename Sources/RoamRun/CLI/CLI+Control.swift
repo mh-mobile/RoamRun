@@ -46,7 +46,7 @@ extension CLI {
             case .listUnreadable: "paired, off — the Keychain didn't give the RoamRun app its list of devices switched on (the Keychain is locked, it was refused, or the item there isn't RoamRun's); the device's page in the app says what to do"
             case .switchedOff: "paired, switched off — the user switches it on in the RoamRun app, on the device's page"
             case .noApp: "paired; the RoamRun app, which holds the connection, isn't running (or is a build without device control)"
-            case .keptOut: "paired; this process isn't allowed to reach the RoamRun app (a sandbox around it?) — run it outside, or use the MCP tools"
+            case .keptOut: "paired; this process isn't allowed to reach the RoamRun app (a sandbox around it?) — the user chooses: let it run outside, or add the MCP tools"
             }
         }
     }

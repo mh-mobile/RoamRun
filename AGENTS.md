@@ -1,8 +1,7 @@
 # Working on RoamRun
 
 Guidance for agents changing this repository. (To *use* RoamRun from an agent,
-see `skills/roamrun/SKILL.md` — installed with `roamrun init` or
-`npx skills add mh-mobile/RoamRun`.)
+see `skills/roamrun/SKILL.md` — installed with `roamrun init`.)
 
 ## Build & run
 

@@ -94,6 +94,8 @@ Without Homebrew, download the dmg from [Releases](https://github.com/mh-mobile/
 drag RoamRun to Applications and open it. Its first screen offers to install the `roamrun` command.
 If you skip it, it is later under Open RoamRun › Settings › Command line tool › Install….
 
+The app's official downloads are the Homebrew tap `mh-mobile/tap` and this repository's Releases.
+
 ### 2. Pair the device with this Mac, once
 
 If this Mac's Xcode already runs apps on the device, skip this step.
@@ -199,7 +201,10 @@ adds RoamRun's skill to every agent folder in your home (`.claude`, `.codex`, `.
 roamrun init
 ```
 
-Run it again after updating RoamRun, so that the two match. More in
+The skill is one text file, `SKILL.md`, and adding it runs nothing. `roamrun init --print` shows it
+without adding it, and `roamrun init --uninstall` removes it.
+
+Run `roamrun init` again after updating RoamRun, so that the two match. More in
 [docs/cli.md](docs/cli.md#using-it-from-an-ai-agent).
 
 With [device control](#seeing-and-operating-the-device) set up and on, an agent that has the skill
