@@ -108,10 +108,8 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
     #expect(UpdateCheck.isDue(enabled: true, last: now + 3600, now: now)) // the clock went back
 }
 
-@MainActor @Test func noRequestIsMadeWithTheSettingOff() async throws {
-    let suite = scratchSuite()
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+@MainActor @Test func noRequestIsMadeWithTheSettingOff() async {
+    let defaults = MemoryDefaults()
     let calls = Counter()
     var now = Date()
     let checker = UpdateChecker(current: "0.13.0", defaults: defaults,
@@ -141,10 +139,8 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
     #expect(calls.value == 2)
 }
 
-@MainActor @Test func aFailedAutomaticCheckShowsNothing() async throws {
-    let suite = scratchSuite()
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+@MainActor @Test func aFailedAutomaticCheckShowsNothing() async {
+    let defaults = MemoryDefaults()
     defaults.set(true, forKey: UpdateCheck.automaticKey)
     let checker = UpdateChecker(current: "0.13.0", defaults: defaults, fetch: answering(500, Data()))
     await checker.checkIfDue()?.value
@@ -158,10 +154,8 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
     }
 }
 
-@MainActor @Test func aCheckThatSentNothingIsDueAgain() async throws {
-    let suite = scratchSuite()
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+@MainActor @Test func aCheckThatSentNothingIsDueAgain() async {
+    let defaults = MemoryDefaults()
     defaults.set(true, forKey: UpdateCheck.automaticKey)
     let offline: UpdateCheck.Fetch = { _ in
         throw URLError(.notConnectedToInternet)
@@ -176,9 +170,7 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
 }
 
 @MainActor @Test func askingDuringAnAutomaticCheckGetsItsAnswer() async throws {
-    let suite = scratchSuite()
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = MemoryDefaults()
     defaults.set(true, forKey: UpdateCheck.automaticKey)
     let calls = Counter()
     let checker = UpdateChecker(current: "0.13.0", defaults: defaults,
@@ -189,8 +181,24 @@ private func answering(_ status: Int, _ body: Data, calls: Counter = Counter()) 
     #expect(calls.value == 1 && checker.lastAnswer == .success(.upToDate))
 }
 
-/// A path, not a name: a suite by name leaves its emptied file in ~/Library/Preferences after every run, even after
-/// removePersistentDomain. One by path is kept beside it, here in the temporary directory.
-private func scratchSuite() -> String {
-    FileManager.default.temporaryDirectory.appending(path: "roamrun-update-test-\(UUID().uuidString)").path
+/// Kept in memory. One of the system's left files behind (named, in ~/Library/Preferences), and in one CI run,
+/// on both its Macs, gave the value from before the one just set.
+private final class MemoryDefaults: UserDefaults {
+    private var values: [String: Any] = [:]
+
+    override func object(forKey key: String) -> Any? {
+        values[key]
+    }
+
+    override func bool(forKey key: String) -> Bool {
+        values[key] as? Bool ?? false
+    }
+
+    override func set(_ value: Any?, forKey key: String) {
+        values[key] = value
+    }
+
+    override func set(_ value: Bool, forKey key: String) {
+        values[key] = value
+    }
 }
