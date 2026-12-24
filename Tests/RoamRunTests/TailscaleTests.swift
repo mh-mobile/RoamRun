@@ -178,7 +178,7 @@ import Testing
     exit 1
     """.write(to: fake, atomically: true, encoding: .utf8)
     chmod(fake.path, 0o755)
-    #expect(TailscaleClient(binaryPath: fake.path).ping("100.64.0.10"))
+    #expect(TailscaleClient(binaryPath: fake.path).pingResult("100.64.0.10") == .pong)
 }
 
 /// Three outcomes, so 2b can tell this Mac's problem from the device's.

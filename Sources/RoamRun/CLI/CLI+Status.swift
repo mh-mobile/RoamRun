@@ -354,6 +354,12 @@ extension CLI {
         return live?.kind == .local ? .onThisWiFi : .vpn
     }
 
+    /// Whether a RemotePairing port that doesn't answer is no fault: it never does on cellular, while a
+    /// session set up on Wi‑Fi goes on. `ping`: nil where Tailscale can't be asked (another VPN).
+    nonisolated static func goesOnOverCellular(_ live: StatusFile.Entry?, ping: TailscaleClient.Ping?) -> Bool {
+        live?.kind == .ready && live?.deviceNetwork == .cellular && ping != .noPong
+    }
+
     /// The port doctor asks a share for: the one it says the device is on now, as the bridge takes it
     /// (the share refuses the old one), unless it serves another device.
     nonisolated static func usbPort(_ answer: WiredAnswer?, known: String?, saved: UInt16) -> UInt16 {
@@ -573,15 +579,20 @@ extension CLI {
                     note("VPN address entered by hand — Tailscale checks skipped")
                 }
                 let open = await ReachabilityProbe.checkTCP(host: p.providerIP, port: p.remotePairingPort, timeout: 4)
+                let ping = !open && viaTailscale(p) ? cli.pingResult(p.providerIP) : nil
                 if open {
                     check(true, "RemotePairing port \(p.remotePairingPort) is reachable")
-                } else if viaTailscale(p), cli.ping(p.providerIP) {
+                } else if goesOnOverCellular(live[p.id], ping: ping) {
+                    note(
+                        "RemotePairing port \(p.remotePairingPort) doesn't answer, as expected on cellular: the session set up on Wi‑Fi goes on without it"
+                    )
+                } else if ping == .pong {
                     // Tailscale answers but the iPhone's service doesn't: the iOS
                     // Tailscale data plane is stuck, or the iPhone left Wi-Fi.
                     check(
                         false,
                         "Tailscale reaches the device, but RemotePairing port \(p.remotePairingPort) does not answer",
-                        fix: "Ask the user to (1) toggle the VPN off and on in the device's Tailscale app — iOS Tailscale can show \"MagicSock function ReceiveIPv4 is not running\" and stop passing data while still looking connected; (2) check the device is on Wi-Fi (cellular alone is not enough). If it restarted, run Find RemotePairing Port in the app."
+                        fix: "Ask the user to (1) check the device is on a Wi‑Fi with internet access (cellular alone is not enough); (2) toggle the VPN off and on in the device's Tailscale app — iOS Tailscale can show \"MagicSock function ReceiveIPv4 is not running\" and stop passing data while still looking connected. If it restarted, run Find RemotePairing Port in the app."
                     )
                 } else {
                     check(false, "The device does not answer over \(viaTailscale(p) ? "Tailscale" : "the VPN")",

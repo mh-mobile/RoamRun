@@ -538,10 +538,11 @@ already-running app, and never exits on its own — run it in the background:
 - `ready: false` with a note that the iPhone is probably asleep, xcodebuild
   listing only simulators, or CoreDevice error 4016 → ask the user to unlock.
 - `doctor` says Tailscale reaches the iPhone but the RemotePairing port doesn't
-  answer → ask the user to toggle the VPN off/on in the iPhone's Tailscale app
+  answer → ask the user to check it's on a Wi‑Fi with internet access (cellular
+  alone isn't enough), then to toggle the VPN off/on in the iPhone's Tailscale app
   (iOS Tailscale sometimes shows "MagicSock function ReceiveIPv4 is not running"
-  and stops passing data while looking connected), to keep the Tailscale app
-  updated, and to check it's on Wi-Fi.
+  and stops passing data while looking connected), and to keep that app updated.
+  When it says that's expected on cellular, the session goes on: change nothing.
 - "doesn't recognize …'s pairing", or "answered by another device" → what this Mac
   has saved of the device no longer fits. Where the Mac can be on the device's
   Wi‑Fi, the user removes the device in RoamRun and adds it again there. On a Mac

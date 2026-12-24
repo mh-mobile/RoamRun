@@ -329,6 +329,20 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(CLI.wantsHelp(["paste", "--look", "7", "--help", "phone", "x"]))
 }
 
+@Test func aPortClosedOnCellularIsNoFaultWhileTheSessionGoesOn() {
+    let entry = { (state: BridgeStatus, network: DeviceNetwork?) in
+        StatusFile.Entry(pid: 1, cli: true, udid: nil, status: state.title, detail: "", ready: state == .ready,
+                         tunnelPorts: [], updated: .now, state: state.rawValue, network: network?.rawValue)
+    }
+    #expect(CLI.goesOnOverCellular(entry(.ready, .cellular), ping: .pong))
+    #expect(CLI.goesOnOverCellular(entry(.ready, .cellular), ping: nil)) // not on Tailscale
+    #expect(CLI.goesOnOverCellular(entry(.ready, .cellular), ping: .couldNotRun("hung")))
+    #expect(!CLI.goesOnOverCellular(entry(.ready, .cellular), ping: .noPong))
+    #expect(!CLI.goesOnOverCellular(entry(.waiting, .cellular), ping: .pong)) // paused: it needs Wi‑Fi
+    #expect(!CLI.goesOnOverCellular(entry(.ready, .wifi), ping: .pong))
+    #expect(!CLI.goesOnOverCellular(nil, ping: .pong))
+}
+
 @Test func doctorNeedsTailscaleOnlyForADeviceOffThisWiFi() {
     let entry = { (state: BridgeStatus) in
         StatusFile.Entry(pid: 1, cli: true, udid: nil, status: state.title, detail: "", ready: false,
