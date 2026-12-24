@@ -641,10 +641,10 @@ fn ipa_within(path: &str, unpacked: u64, info_plist: u64) -> Result<String, Stri
             // By its bytes: macOS's zip and ditto write UTF-8 names without the flag that says so, and `as_str` refuses those.
             let name = std::str::from_utf8(entry.filename().as_bytes()).map_err(|_| not("a name in it isn't UTF-8".into()))?.trim_end_matches('/');
             size = size.saturating_add(entry.uncompressed_size());
-            // Where the app's Info.plist is looked for: any name of three parts ending so.
+            // Where the bundle identifier is looked for below: any name of three parts ending so.
             if name.ends_with("Info.plist") && name.split('/').count() == 3 { plists.push((index, name.to_string(), entry.uncompressed_size())) }
             let Some(top) = name.strip_prefix("Payload/").and_then(|rest| rest.split('/').next()) else { continue };
-            // A hidden file beside the app (Finder's .DS_Store) is let be; "._A.app" could be taken for the app.
+            // A hidden file beside the app (Finder's .DS_Store) is let be; "._A.app", which ditto can add, counts as a second app.
             if top.starts_with('.') && !top.ends_with(".app") && !top.ends_with(".bundle") { continue }
             if !top.ends_with(".app") || app.is_some_and(|app| app != top) {
                 return Err(not(format!("Payload/{top}{}: it holds one app (.app) and nothing else", app.map_or(String::new(), |app| format!(" beside {app}")))));
@@ -676,14 +676,17 @@ fn ipa_within(path: &str, unpacked: u64, info_plist: u64) -> Result<String, Stri
 async fn install_ipa(link: &mut Link, path: &str, bundle: &str) -> Result<(), idevice::IdeviceError> {
     const STAGING: &str = "PublicStaging";
     const REMOTE: &str = "PublicStaging/idevice.ipa";
-    let data = tokio::fs::read(path).await?;
-    let mut files = idevice::afc::AfcClient::connect_rsd(&mut link.handle, &mut link.handshake).await?;
-    if files.get_file_info(STAGING).await.is_err() { files.mk_dir(STAGING).await?; }
-    let mut file = files.open(REMOTE, idevice::afc::opcode::AfcFopenMode::WrOnly).await?;
-    let written = file.write_entire(&data).await;
-    // Closed even if the write failed: the device would keep it open.
-    let closed = file.close().await;
-    written.and(closed)?;
+    // The .ipa is held here only while it is sent, not while the device installs it.
+    {
+        let data = tokio::fs::read(path).await?;
+        let mut files = idevice::afc::AfcClient::connect_rsd(&mut link.handle, &mut link.handshake).await?;
+        if files.get_file_info(STAGING).await.is_err() { files.mk_dir(STAGING).await?; }
+        let mut file = files.open(REMOTE, idevice::afc::opcode::AfcFopenMode::WrOnly).await?;
+        let written = file.write_entire(&data).await;
+        // Closed even if the write failed: the device would keep it open.
+        let closed = file.close().await;
+        written.and(closed)?;
+    }
     let options = plist::Dictionary::from_iter([("CFBundleIdentifier", bundle)]);
     idevice::installation_proxy::InstallationProxyClient::connect_rsd(&mut link.handle, &mut link.handshake).await?
         .install(REMOTE, Some(options.into())).await
@@ -2430,7 +2433,7 @@ mod tests {
         refused("two-apps", &[("Payload/A.app/Info.plist", INFO), ("Payload/B.app/Info.plist", INFO)], "Payload/B.app beside A.app");
         refused("stray", &[("Payload/A.app/Info.plist", INFO), ("Payload/readme.txt", b"x")], "Payload/readme.txt beside A.app");
         refused("stray-first", &[("Payload/readme.txt", b"x"), ("Payload/A.app/Info.plist", INFO)], "Payload/readme.txt: it holds");
-        // A hidden file beside it is let be; one that could be taken for the app isn't.
+        // A hidden file beside it is let be; one named as an app or a bundle isn't.
         assert_eq!(checked("ds-store", &[("Payload/.DS_Store", b"x"), ("Payload/A.app/Info.plist", INFO)]), Ok("io.example.app".into()));
         refused("apple-double", &[("Payload/._A.app", b"x"), ("Payload/A.app/Info.plist", INFO)], "Payload/A.app beside ._A.app");
         refused("hidden-bundle", &[("Payload/A.app/Info.plist", INFO), ("Payload/.B.bundle/x", b"x")], "Payload/.B.bundle");
