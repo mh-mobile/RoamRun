@@ -544,11 +544,6 @@ struct TailscaleClient {
         return mesh.logins[id].map(Holder.user) ?? .unknown
     }
 
-    /// Tailscale-level reachability (disco ping), independent of iPhone services.
-    func ping(_ ip: String) -> Bool {
-        pingResult(ip) == .pong
-    }
-
     enum Ping: Equatable, Sendable {
         case pong
         /// It ran and nothing answered.
@@ -557,6 +552,7 @@ struct TailscaleClient {
         case couldNotRun(String)
     }
 
+    /// Tailscale-level reachability (disco ping), independent of iPhone services.
     func pingResult(_ ip: String) -> Ping {
         guard let path = resolvedPath() else { return .couldNotRun("no tailscale CLI") }
         let r = Self.tailscale(path, Self.pingArgs(ip), timeout: 8) // the ping itself gives up at 3 s
