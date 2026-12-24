@@ -17,11 +17,11 @@ idevice = { version = "=0.1.68", features = ["rsd", "remote_pairing", "tunnel_tc
 # What idevice itself uses, for the accessibility service's archives.
 ns-keyed-archive = "=0.1.5"
 plist = "1"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "time"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "time", "fs"] }
 # tokio's own already: what a listening socket takes.
 socket2 = "0.6"
 uuid = { version = "1", features = ["v4"] }
-# An .ipa is checked with what idevice reads it with: both are idevice's own already.
+# An .ipa is checked with these: both are idevice's own already.
 async_zip = { version = "=0.0.18", features = ["deflate"] }
 futures-lite = { version = "2", default-features = false, features = ["std"] }
 
