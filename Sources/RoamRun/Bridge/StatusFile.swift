@@ -139,18 +139,22 @@ enum StatusFile {
     static func isRoamRun(_ e: Entry) -> Bool {
         guard e.pid > 1 else { return false }
         var buf = [CChar](repeating: 0, count: 4096)
-        guard proc_pidpath(e.pid, &buf, UInt32(buf.count)) > 0 else { return false }
-        // Any RoamRun.app copy (proc_pidpath resolves symlinks, so a `.build/…` path
-        // never shows here). The path alone isn't enough: PIDs are reused, and every
-        // `roamrun` command is a RoamRun too, so a dead owner's entry could point at
-        // an innocent one — which `down` would then SIGTERM.
-        let path = buf.withUnsafeBufferPointer {
-            String(cString: $0.baseAddress!)
-        }
-        return path.hasSuffix(".app/Contents/MacOS/RoamRun") && sameProcess(
-            entry: e.started,
-            live: startTime(of: e.pid)
-        )
+        let path = proc_pidpath(e.pid, &buf, UInt32(buf.count)) > 0
+            ? buf.withUnsafeBufferPointer {
+                String(cString: $0.baseAddress!)
+            } : nil
+        return isOwner(path: path, entry: e.started, live: startTime(of: e.pid))
+    }
+
+    /// Any RoamRun.app copy (proc_pidpath resolves symlinks, so a `.build/…` path
+    /// never shows here). The path alone isn't enough: PIDs are reused, and every
+    /// `roamrun` command is a RoamRun too, so a dead owner's entry could point at
+    /// an innocent one — which `down` would then SIGTERM.
+    /// No path: the process is gone, or its app was deleted under it (`brew upgrade`
+    /// does that). Then the entry's own start time has to match.
+    static func isOwner(path: String?, entry: Double?, live: Double?) -> Bool {
+        guard let path else { return entry != nil && sameProcess(entry: entry, live: live) }
+        return path.hasSuffix(".app/Contents/MacOS/RoamRun") && sameProcess(entry: entry, live: live)
     }
 
     /// This process's start time, written into every entry we own.

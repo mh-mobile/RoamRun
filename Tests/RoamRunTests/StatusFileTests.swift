@@ -46,6 +46,19 @@ private func entry(pid: Int32, _ status: BridgeStatus) -> StatusFile.Entry {
     #expect(StatusFile.startTime(of: Int32.max) == nil) // no such process
 }
 
+@Test func aBridgeWhoseAppWasReplacedUnderItKeepsItsEntry() {
+    let app = "/Applications/RoamRun.app/Contents/MacOS/RoamRun"
+    #expect(StatusFile.isOwner(path: app, entry: 100, live: 100))
+    #expect(StatusFile.isOwner(path: app, entry: nil, live: 100)) // written before 0.1.13
+    #expect(!StatusFile.isOwner(path: app, entry: 100, live: 160))
+    #expect(!StatusFile.isOwner(path: "/bin/sleep", entry: 100, live: 100))
+    // `brew upgrade` deleted the app: no path, and only the start time says whose process it is.
+    #expect(StatusFile.isOwner(path: nil, entry: 100, live: 100))
+    #expect(!StatusFile.isOwner(path: nil, entry: 100, live: 160)) // that PID is another's now
+    #expect(!StatusFile.isOwner(path: nil, entry: nil, live: 100)) // nothing to tell by
+    #expect(!StatusFile.isOwner(path: nil, entry: 100, live: nil)) // gone
+}
+
 @Test func otherProcessNeverClearsAnEntry() {
     for s in [BridgeStatus.ready, .error, .local] {
         #expect(!StatusFile.mayReplace(entry(pid: 100, s), with: nil, by: 200))
