@@ -893,20 +893,43 @@ private let wiredPad = "00008132-000A00000000A001", wiredPhone = "00008150-000B0
 }
 
 /// After a restart the device advertises RemotePairing on another port: the share finds it on
-/// USB, and the bridge takes it from there instead of scanning the device's VPN address.
+/// USB, and the bridge takes it from there instead of scanning the device's VPN address. The profile
+/// stays as it is: its port is the one the device answers on by itself.
 @MainActor @Test func aUSBBridgeTakesTheRemotePairingPortItsShareFinds() async {
     let rig = WiredRig(sharing: wiredPad, udid: wiredPad)
     defer { rig.done() }
-    var changed: [UInt16] = []
-    rig.bridge.onProfileChange = {
-        changed.append($0.remotePairingPort)
+    rig.bridge.onProfileChange = { _ in
+        Issue.record("saved")
     }
-    let moved = rig.bridge.profile.remotePairingPort &+ 7
+    let saved = rig.bridge.profile
+    let moved = saved.remotePairingPort &+ 7
     rig.share.pairingPort = moved
     rig.share.open = moved
     await rig.bridge.start(.manual)
     #expect(rig.bridge.state.isActive)
-    #expect(rig.bridge.profile.remotePairingPort == moved && changed == [moved])
+    #expect(rig.bridge.pairingPort == moved && rig.bridge.profile == saved)
+    #expect(rig.share.checked.count == 2) // the saved port, then the one found
+    guard case .active(let local, _) = rig.bridge.state else { return }
+    #expect(local >= moved && local <= moved + 20) // the control relay is that port's
+}
+
+/// A bridge set up anew knows only the saved port, which the share refuses. Waiting out a long retry, it
+/// asks the share, so it comes back as soon as that is there again.
+@MainActor @Test func aUSBBridgeWaitingToRetryAsksItsShareForThePort() async {
+    let rig = WiredRig(sharing: wiredPad, udid: wiredPad)
+    defer { rig.done() }
+    let moved = rig.bridge.profile.remotePairingPort &+ 7
+    rig.share.open = 1 // the cable is out
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.status == .error)
+    rig.share.pairingPort = moved
+    rig.share.open = moved
+    let answered = await withCheckedContinuation { done in
+        rig.bridge.lookForItsPort {
+            done.resume(returning: $0)
+        }
+    }
+    #expect(answered && rig.bridge.pairingPort == moved)
 }
 
 /// Stuck over USB, the sharing Mac answers a ping whatever the device does: unplugged, or the
@@ -1444,11 +1467,14 @@ func aDeviceWithANewTailscaleAddressIsFollowed(answersThere: Bool) async {
     port.remotePairingPort = 51000
     var ip = held
     ip.providerIP = "100.64.0.10"
+    var wired = held
+    wired.wiredPeer = WiredPeer(host: "100.64.0.20")
     let rows: [(String, saved: DeviceProfile, running: DeviceProfile?, waits: Bool)] = [
         ("running, announcement and UDID saved anew", announced, held, true),
         ("off", announced, nil, false),
         ("running, another port", port, held, false),
         ("running, another address", ip, held, false),
+        ("running over USB, another port", port, wired, true),
     ]
     for row in rows {
         let decided = AppCoordinator.rebuilds([row.saved], running: row.running.map {

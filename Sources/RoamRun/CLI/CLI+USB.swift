@@ -26,12 +26,12 @@ extension CLI {
         do {
             peers = try TailscaleClient.fromSettings().listDevices()
         } catch {
-            fail(
+            stop(
                 "--via \(wanted): Tailscale couldn't list its machines (\(error.localizedDescription)). Use the Mac's Tailscale IPv4 address."
             )
         }
         guard let ip = tailnetPeer(wanted, in: peers)?.ipv4 else {
-            fail("No unique Tailscale peer named \(wanted). Use its Tailscale IPv4 address.")
+            stop("No unique Tailscale peer named \(wanted). Use its Tailscale IPv4 address.")
         }
         return WiredPeer(host: ip)
     }

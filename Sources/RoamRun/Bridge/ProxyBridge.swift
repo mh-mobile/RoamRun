@@ -60,6 +60,13 @@ final class ProxyBridge: ObservableObject {
     var onLog: ((String) -> Void)?
     /// Called when remotepairingd reports a (new) UDID for this device.
     var onUDID: ((String) -> Void)?
+    /// The RemotePairing port the USB Mac's share found, where the saved one didn't answer. Kept here alone:
+    /// the profile's is for reaching the device by itself.
+    private var usbPort: UInt16?
+    var pairingPort: UInt16 {
+        usbPort ?? profile.remotePairingPort
+    }
+
     /// Called when the bridge found the device at a new address or port; save it.
     var onProfileChange: ((DeviceProfile) -> Void)?
     /// Called after this bridge stopped because another process stands aside for the same device.
@@ -313,8 +320,8 @@ final class ProxyBridge: ObservableObject {
         }
         guard gen == generation else { return }
 
-        setState(.starting("Probing \(route):\(profile.remotePairingPort)"))
-        var reachable = await env.checkTCP(profile.providerIP, profile.remotePairingPort)
+        setState(.starting("Probing \(route):\(pairingPort)"))
+        var reachable = await env.checkTCP(profile.providerIP, pairingPort)
         if reachable {
             pingsNotRun = 0
         } // reached through this Mac's Tailscale: it works
@@ -359,7 +366,7 @@ final class ProxyBridge: ObservableObject {
             }
             setState(
                 .error(
-                    "\(profile.providerIP) did not respond on RemotePairing port \(profile.remotePairingPort) — the device may be locked or asleep (unlock it and keep the screen on), off Wi-Fi, or its mesh VPN may be off" +
+                    "\(profile.providerIP) did not respond on RemotePairing port \(pairingPort) — the device may be locked or asleep (unlock it and keep the screen on), off Wi-Fi, or its mesh VPN may be off" +
                         waits
                 )
             )
@@ -371,7 +378,7 @@ final class ProxyBridge: ObservableObject {
         setState(.starting("Opening relays"))
         var control: Relay?
         var lastError = ""
-        let first = profile.remotePairingPort
+        let first = pairingPort
         for port in first ... UInt16(min(Int(first) + 20, Int(UInt16.max))) {
             do {
                 control = try await bindRelay(localIP: localIP, localPort: port, remotePort: first) { [weak self] _ in
@@ -730,7 +737,7 @@ final class ProxyBridge: ObservableObject {
         // here) and the device now tunnels on that very number: it can't be relayed.
         if port == localPort {
             log(
-                "tunnel port \(port) is where this bridge's control relay listens (\(profile.remotePairingPort) was taken on this Mac), so that tunnel can't be relayed — free port \(profile.remotePairingPort) and reconnect"
+                "tunnel port \(port) is where this bridge's control relay listens (\(pairingPort) was taken on this Mac), so that tunnel can't be relayed — free port \(pairingPort) and reconnect"
             )
         }
         // The device just said this port is its own: another bridge's idle lookahead
@@ -1012,7 +1019,7 @@ final class ProxyBridge: ObservableObject {
         guard !probingNetwork, env.now().timeIntervalSince(lastNetworkProbe) >= 60 else { return }
         probingNetwork = true
         lastNetworkProbe = env.now()
-        let gen = generation, ip = profile.providerIP, port = profile.remotePairingPort
+        let gen = generation, ip = profile.providerIP, port = pairingPort
         let tailscale = profile.providerID == MeshProvider.tailscale.rawValue
         Task {
             // Twice, 5 s apart: one lost probe (a Tailscale stall, a Wi‑Fi hiccup) must not
@@ -1159,15 +1166,14 @@ final class ProxyBridge: ObservableObject {
 
     /// The device answers nowhere we know: it may have a new Tailscale address
     /// (re-registered) or RemotePairing port (restarted). Returns the profile
-    /// with whatever was learned, and whether the device answers there.
+    /// with whatever was learned (over USB only `usbPort` is), and whether the device answers there.
     private func relocate(gen: Int) async -> (DeviceProfile, Bool) {
         if let wiredPeer {
-            guard let port = await sharedPairingPort(wiredPeer), port != profile.remotePairingPort
+            guard let port = await sharedPairingPort(wiredPeer), port != pairingPort, gen == generation
             else { return (profile, false) }
-            var p = profile
-            p.remotePairingPort = port
+            usbPort = port
             log("the USB Mac finds RemotePairing on port \(port)")
-            return (p, await env.checkTCP(p.providerIP, port))
+            return (profile, await env.checkTCP(profile.providerIP, port))
         }
         var p = profile
         /// A new address Tailscale gave its name that didn't answer at the known port: scanned
@@ -1290,7 +1296,7 @@ final class ProxyBridge: ObservableObject {
         // re-register restarts the bridge). A cheap look at its port instead; once it answers
         // the device is back on Wi‑Fi, and a fresh record is what makes remotepairingd dial.
         if pausedOnCellular {
-            let gen = generation, ip = profile.providerIP, port = profile.remotePairingPort
+            let gen = generation, ip = profile.providerIP, port = pairingPort
             Task {
                 guard await env.checkTCP(ip, port), gen == generation, pausedOnCellular else { return }
                 log("its RemotePairing port answers again — re-announcing Bonjour record")
@@ -1317,9 +1323,9 @@ final class ProxyBridge: ObservableObject {
                     // The USB Mac answers whatever the device does: moved only when its share finds
                     // RemotePairing on another port (a restart). Unplugged or not shared: keep waiting.
                     moved = await sharedPairingPort(wiredPeer).map {
-                        $0 != profile.remotePairingPort
+                        $0 != pairingPort
                     } ?? false
-                } else if !(await env.checkTCP(ip, profile.remotePairingPort)),
+                } else if !(await env.checkTCP(ip, pairingPort)),
                           profile.providerID == MeshProvider.tailscale.rawValue
                 {
                     if await pingDevice(ip) == .pong {
@@ -1342,13 +1348,13 @@ final class ProxyBridge: ObservableObject {
                     } // asleep: keep nudging
                     return
                 }
-                log("\(route):\(profile.remotePairingPort) no longer answers — looking for the device again")
+                log("\(route):\(pairingPort) no longer answers — looking for the device again")
                 generation += 1
                 teardown()
                 unreachable = true
                 setState(
                     .error(
-                        "\(profile.displayName) no longer answers on \(route):\(profile.remotePairingPort). RoamRun keeps retrying."
+                        "\(profile.displayName) no longer answers on \(route):\(pairingPort). RoamRun keeps retrying."
                     )
                 )
             }
@@ -1820,14 +1826,18 @@ final class ProxyBridge: ObservableObject {
         }
     }
 
-    /// Waiting out a longer retry: one cheap look at the port the device last answered on. At
+    /// Waiting out a longer retry: one cheap look at the port the device last answered on, or over USB
+    /// at the one the share names now (a new bridge starts from the saved port, which it refuses). At
     /// most one at a time per bridge, and only for this error: a start meanwhile makes it moot.
     func lookForItsPort(then answered: @escaping (Bool) -> Void) {
         guard !lookingForPort else { return }
         lookingForPort = true
-        let gen = generation, ip = profile.providerIP, port = profile.remotePairingPort
+        let gen = generation, ip = profile.providerIP
         Task {
-            let answers = await env.checkTCP(ip, port)
+            if let wiredPeer, let port = await sharedPairingPort(wiredPeer), gen == generation {
+                usbPort = port
+            }
+            let answers = await env.checkTCP(ip, pairingPort)
             lookingForPort = false
             answered(answers && gen == generation && status == .error && autoRetry)
         }

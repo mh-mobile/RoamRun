@@ -1078,6 +1078,22 @@ private func listenerSoon(
     #expect(size("A", t0.addingTimeInterval(123))?.width == 1408 && asked == 5)
 }
 
+@Test func onlyABridgeStraightToTheDeviceFindsItsPort() {
+    let usb = WiredPeer(host: "100.64.0.20")
+    let up = { (route: WiredPeer?) in
+        StatusFile.Entry(pid: 1, cli: true, udid: nil, status: "", detail: "", ready: true, tunnelPorts: [],
+                         updated: .now, state: "ready", wiredPeer: route)
+    }
+    #expect(AppCoordinator.bridgeFindsPort(other: up(nil), own: nil))
+    #expect(!AppCoordinator.bridgeFindsPort(other: up(usb), own: nil))
+    #expect(!AppCoordinator.bridgeFindsPort(other: up(usb), own: (.error, nil))) // the app's waits for that `up`
+    #expect(AppCoordinator.bridgeFindsPort(other: nil, own: (.error, nil)))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.ready, usb)))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.local, nil)))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.off, nil)))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: nil))
+}
+
 /// Device control looks for a device's port itself only when no bridge does, only when the
 /// device answered and refused the port, and not more than every ten minutes.
 @Test func deviceControlLooksForAMovedPortWhenNoBridgeDoes() {

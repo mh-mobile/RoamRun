@@ -8,8 +8,9 @@ extension CLI {
     /// Another `roamrun up` already runs for it, in any state. Its errors are retried, not
     /// given up: a second would take the entry back and forth with it, and `down` stops only
     /// whichever holds the entry then — the other bridges again once the device answers.
-    private static func refuseSecondUp(_ profile: DeviceProfile) {
+    private static func refuseSecondUp(_ profile: DeviceProfile, _ wanted: WiredPeer?) {
         guard let e = otherUp(StatusFile.read()[profile.id], me: getpid()) else { return }
+        refuseOtherRoute(profile, e, wanted)
         if e.kind == .local {
             print(
                 "\(profile.displayName) is on this Wi\u{2011}Fi and already watched by roamrun up (pid \(e.pid)) — it takes over when the device leaves."
@@ -34,6 +35,12 @@ extension CLI {
         stop(
             "\(profile.displayName) is being bridged by \(owner(e)) (\(e.status)). Use it once it's ready, or run roamrun down \(commandName(profile)) first."
         )
+    }
+
+    private static func refuseOtherRoute(_ profile: DeviceProfile, _ e: StatusFile.Entry, _ wanted: WiredPeer?) {
+        if let wanted, e.wiredPeer != wanted {
+            stop(otherRoute(profile, running: e.wiredPeer, wanted: wanted))
+        }
     }
 
     /// `up` through `wanted` (--via's, or the saved route) while a bridge runs through another.
@@ -84,15 +91,13 @@ extension CLI {
     /// log file, wait until the bridge settles, then hand the prompt back.
     static func detach(_ profile: DeviceProfile, verbose: Bool, wiredPeer: WiredPeer? = nil) -> Never {
         if StatusFile.otherOwner(of: profile.id) != nil, let e = StatusFile.read()[profile.id] {
-            if let wiredPeer, e.wiredPeer != wiredPeer {
-                stop(otherRoute(profile, running: e.wiredPeer, wanted: wiredPeer))
-            }
+            refuseOtherRoute(profile, e, wiredPeer)
             alreadyBridged(profile, e)
         }
         // Two started together both found nobody, and the second rotated the first's log away
         // from under it: from the check to the child's own claim, one at a time per device.
         var turn = upTurn(for: profile.id, in: ProfileStore.directory)
-        refuseSecondUp(profile) // before the log below is rotated away from the one running
+        refuseSecondUp(profile, wiredPeer) // before the log below is rotated away from the one running
         let logURL = detachedLog(profile)
         try? FileManager.default.createDirectory(
             at: logURL.deletingLastPathComponent(),
@@ -241,12 +246,10 @@ extension CLI {
 
     static func up(_ profile: DeviceProfile, verbose: Bool, detachedChild: Bool = false, wiredPeer: WiredPeer? = nil) {
         if StatusFile.otherOwner(of: profile.id) != nil, let e = StatusFile.read()[profile.id] {
-            if let wiredPeer, e.wiredPeer != wiredPeer {
-                stop(otherRoute(profile, running: e.wiredPeer, wanted: wiredPeer))
-            }
+            refuseOtherRoute(profile, e, wiredPeer)
             alreadyBridged(profile, e)
         }
-        refuseSecondUp(profile)
+        refuseSecondUp(profile, wiredPeer)
         var logRotation: Timer?
         if detachedChild {
             // Own session: closing the terminal / ending SSH doesn't reach us.

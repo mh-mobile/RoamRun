@@ -537,7 +537,7 @@ extension CLI {
                 let port = usbPort(answer, known: known, saved: p.remotePairingPort)
                 if port != p.remotePairingPort {
                     note(
-                        "USB via \(wired.host): the device advertises RemotePairing on port \(port) there, not \(p.remotePairingPort) — the bridge takes it when it next looks for the device"
+                        "USB via \(wired.host): the device advertises RemotePairing on port \(port) there, not the saved \(p.remotePairingPort) — the bridge takes it from the share"
                     )
                 }
                 if let known, sharesAnother(answer, known: known) {
