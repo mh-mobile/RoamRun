@@ -646,7 +646,7 @@ rest), and to a relay (`--relay`).
   device is opened) and by MCP alike: `Payload` holds one `<name>.app` and nothing else but
   hidden files such as `.DS_Store` (a `.bundle` is refused; a name ending in `.app` counts as
   an app, hidden or not), and it unpacks to 4 GiB at most, by what the archive says. The
-  app's bundle identifier is found as the install finds it: the files whose names have three
+  app's bundle identifier, which the install then uses, is found so: the files whose names have three
   parts and end in `Info.plist` are read in the archive's order, and the first that gives a
   bundle identifier must be `Payload/<name>.app/Info.plist`. One before it without an
   identifier, such as Firebase's `GoogleService-Info.plist` in the app, is passed over. Each

@@ -618,14 +618,14 @@ pub fn install_given(path: &str) -> (u64, Duration) {
 }
 
 /// The most an .ipa may unpack to, by what its archive says (the device unpacks it), and the most of each
-/// Info.plist read here (idevice reads all of each one it meets, however much it inflates to).
+/// Info.plist read here, however much it inflates to.
 const UNPACKED: u64 = 4 << 30;
 const INFO_PLIST: u64 = 1 << 20;
 
 /// The bundle identifier of the app in the .ipa at `path`, checked before anything of it is sent: `Payload`
-/// holds one `<name>.app` and nothing else but hidden files (a `.bundle` idevice would install as another kind of
-/// package; a name ending in `.app` is an app, hidden or not), the first Info.plist idevice takes a bundle
-/// identifier from is the app's, and it unpacks to `UNPACKED` at most.
+/// holds one `<name>.app` and nothing else but hidden files (a `.bundle` is another kind of package; a name ending in
+/// `.app` is an app, hidden or not), the first Info.plist that says a bundle identifier is the app's, and it unpacks to
+/// `UNPACKED` at most.
 pub fn ipa_checked(path: &str) -> Result<String, String> {
     ipa_within(path, UNPACKED, INFO_PLIST)
 }
@@ -635,16 +635,16 @@ fn ipa_within(path: &str, unpacked: u64, info_plist: u64) -> Result<String, Stri
     let not = |why: String| format!("{path} isn't an app's .ipa: {why}");
     let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     futures_lite::future::block_on(async {
-        // The same reader idevice finds the app with: what is checked is what it will read.
         let mut zip = async_zip::base::read::seek::ZipFileReader::new(BufReader::new(AssertAsync::new(file))).await.map_err(|e| not(format!("{e}")))?;
         let (mut app, mut plists, mut size) = (None, Vec::new(), 0u64);
         for (index, entry) in zip.file().entries().iter().enumerate() {
-            let name = entry.filename().as_str().map_err(|_| not("a name in it isn't UTF-8".into()))?.trim_end_matches('/');
+            // By its bytes: macOS's zip and ditto write UTF-8 names without the flag that says so, and `as_str` refuses those.
+            let name = std::str::from_utf8(entry.filename().as_bytes()).map_err(|_| not("a name in it isn't UTF-8".into()))?.trim_end_matches('/');
             size = size.saturating_add(entry.uncompressed_size());
-            // Where idevice looks for the app's Info.plist: any name of three parts ending so.
+            // Where the bundle identifier is looked for below: any name of three parts ending so.
             if name.ends_with("Info.plist") && name.split('/').count() == 3 { plists.push((index, name.to_string(), entry.uncompressed_size())) }
             let Some(top) = name.strip_prefix("Payload/").and_then(|rest| rest.split('/').next()) else { continue };
-            // A hidden file beside the app (Finder's .DS_Store) is nothing idevice takes; "._A.app" it could take for the app.
+            // A hidden file beside the app (Finder's .DS_Store) is let be; "._A.app", which ditto can add, counts as a second app.
             if top.starts_with('.') && !top.ends_with(".app") && !top.ends_with(".bundle") { continue }
             if !top.ends_with(".app") || app.is_some_and(|app| app != top) {
                 return Err(not(format!("Payload/{top}{}: it holds one app (.app) and nothing else", app.map_or(String::new(), |app| format!(" beside {app}")))));
@@ -653,7 +653,7 @@ fn ipa_within(path: &str, unpacked: u64, info_plist: u64) -> Result<String, Stri
         }
         let app = app.ok_or_else(|| not("no Payload/<name>.app in it".into()))?.to_string();
         if size > unpacked { return Err(not(format!("it says it unpacks to {} MB, more than {} MB", size >> 20, unpacked >> 20))) }
-        // As idevice reads them: in order, each whole, until one says a bundle identifier.
+        // In order, each whole, until one says a bundle identifier.
         for (index, name, declared) in plists {
             // By what comes out, not by what it says: what it says can be less.
             let mut read = Vec::new();
@@ -669,6 +669,27 @@ fn ipa_within(path: &str, unpacked: u64, info_plist: u64) -> Result<String, Stri
         }
         Err(not("no Info.plist where the app's is looked for says a bundle identifier".into()))
     })
+}
+
+/// Sends the .ipa at `path` and has it installed, as idevice's `install_package_rsd` does, but with the bundle identifier
+/// `ipa_checked` found: idevice looks for it in the archive again, and refuses UTF-8 names without the zip's flag for them.
+async fn install_ipa(link: &mut Link, path: &str, bundle: &str) -> Result<(), idevice::IdeviceError> {
+    const STAGING: &str = "PublicStaging";
+    const REMOTE: &str = "PublicStaging/idevice.ipa";
+    // The .ipa is held here only while it is sent, not while the device installs it.
+    {
+        let data = tokio::fs::read(path).await?;
+        let mut files = idevice::afc::AfcClient::connect_rsd(&mut link.handle, &mut link.handshake).await?;
+        if files.get_file_info(STAGING).await.is_err() { files.mk_dir(STAGING).await?; }
+        let mut file = files.open(REMOTE, idevice::afc::opcode::AfcFopenMode::WrOnly).await?;
+        let written = file.write_entire(&data).await;
+        // Closed even if the write failed: the device would keep it open.
+        let closed = file.close().await;
+        written.and(closed)?;
+    }
+    let options = plist::Dictionary::from_iter([("CFBundleIdentifier", bundle)]);
+    idevice::installation_proxy::InstallationProxyClient::connect_rsd(&mut link.handle, &mut link.handshake).await?
+        .install(REMOTE, Some(options.into())).await
 }
 
 /// What `rr_device_install` and `rr_device_launch` share: one thing asked of the device's app services.
@@ -695,9 +716,11 @@ fn app(device: &RRDevice, what: App) -> String {
                             }
                         }
                         // At most 10 s of the install's time: not answered within it, the install goes on without it.
-                        if let Some(bundle) = bundle { let _ = tokio::time::timeout(Duration::from_secs(10), end_running(link, &bundle)).await; }
-                        idevice::utils::installation::install_package_rsd(&mut link.handle, &mut link.handshake, path, None)
-                            .await.map(|()| String::new()).map_err(|e| format!("install: {e:?}"))
+                        if let Some(bundle) = &bundle { let _ = tokio::time::timeout(Duration::from_secs(10), end_running(link, bundle)).await; }
+                        match bundle {
+                            Some(bundle) if !std::path::Path::new(path).is_dir() => install_ipa(link, path, &bundle).await,
+                            _ => idevice::utils::installation::install_package_rsd(&mut link.handle, &mut link.handshake, path, None).await,
+                        }.map(|()| String::new()).map_err(|e| format!("install: {e:?}"))
                     }
                     App::Launch(bundle) => {
                         let mut apps = idevice::core_device::AppServiceClient::connect_rsd(&mut link.handle, &mut link.handshake)
@@ -2400,17 +2423,17 @@ mod tests {
         let checked = |name: &str, files: &[(&str, &[u8])]| { let path = ipa(name, files); let said = ipa_within(&path, 1 << 20, 1024); std::fs::remove_file(path).unwrap(); said };
         let app = [("Payload/A.app/Info.plist", INFO), ("Payload/A.app/A", &b"binary"[..]), ("SwiftSupport/iphoneos/libswiftCore.dylib", &b"x"[..])];
         assert_eq!(checked("good", &app), Ok("io.example.app".into()));
-        // Firebase's GoogleService-Info.plist beside the app's: idevice passes over a plist without an id.
+        // Firebase's GoogleService-Info.plist beside the app's: a plist without an id is passed over.
         assert_eq!(checked("firebase-first", &[("Payload/A.app/GoogleService-Info.plist", GOOGLE), ("Payload/A.app/Info.plist", INFO)]), Ok("io.example.app".into()));
         assert_eq!(checked("firebase-after", &[("Payload/A.app/Info.plist", INFO), ("Payload/A.app/GoogleService-Info.plist", GOOGLE)]), Ok("io.example.app".into()));
         assert_eq!(checked("array-first", &[("Payload/A.app/List-Info.plist", b"<plist version=\"1.0\"><array/></plist>"), ("Payload/A.app/Info.plist", INFO)]), Ok("io.example.app".into()));
         let refused = |name: &str, files: &[(&str, &[u8])], why: &str| { let said = checked(name, files).unwrap_err(); assert!(said.contains(why), "{name}: {said}") };
-        // A .bundle: idevice would install it as another kind of package.
+        // A .bundle is another kind of package.
         refused("bundle", &[("Payload/A.bundle/Info.plist", INFO)], "Payload/A.bundle");
         refused("two-apps", &[("Payload/A.app/Info.plist", INFO), ("Payload/B.app/Info.plist", INFO)], "Payload/B.app beside A.app");
         refused("stray", &[("Payload/A.app/Info.plist", INFO), ("Payload/readme.txt", b"x")], "Payload/readme.txt beside A.app");
         refused("stray-first", &[("Payload/readme.txt", b"x"), ("Payload/A.app/Info.plist", INFO)], "Payload/readme.txt: it holds");
-        // A hidden file beside it is let be; one idevice could take for the app isn't.
+        // A hidden file beside it is let be; one named as an app or a bundle isn't.
         assert_eq!(checked("ds-store", &[("Payload/.DS_Store", b"x"), ("Payload/A.app/Info.plist", INFO)]), Ok("io.example.app".into()));
         refused("apple-double", &[("Payload/._A.app", b"x"), ("Payload/A.app/Info.plist", INFO)], "Payload/A.app beside ._A.app");
         refused("hidden-bundle", &[("Payload/A.app/Info.plist", INFO), ("Payload/.B.bundle/x", b"x")], "Payload/.B.bundle");
@@ -2418,12 +2441,12 @@ mod tests {
         assert_eq!(checked("hidden-app", &[("Payload/.A.app/Info.plist", INFO)]), Ok("io.example.app".into()));
         refused("no-app", &[("A.app/Info.plist", INFO)], "no Payload/<name>.app");
         refused("no-plist", &[("Payload/A.app/A", b"binary")], "no Info.plist where the app's is looked for says");
-        // idevice takes the id of the first plist it meets that has one: before the app's, it isn't the app's.
+        // The id is the first plist's that has one: before the app's, it isn't the app's.
         refused("other-plist", &[("Symbols/x/Info.plist", OTHER), ("Payload/A.app/Info.plist", INFO)], "Symbols/x/Info.plist is where");
         refused("look-alike", &[("Payload/A.app/FooInfo.plist", OTHER), ("Payload/A.app/Info.plist", INFO)], "Payload/A.app/FooInfo.plist is where");
         assert_eq!(checked("other-plist-after", &[("Payload/A.app/Info.plist", INFO), ("Symbols/x/Info.plist", OTHER)]), Ok("io.example.app".into()));
         assert_eq!(checked("look-alike-after", &[("Payload/A.app/Info.plist", INFO), ("Payload/A.app/FooInfo.plist", OTHER)]), Ok("io.example.app".into()));
-        // One it reads before the app's that it can't parse fails the install; one it reads whole is bounded too.
+        // One before the app's that can't be parsed refuses the .ipa; each one read is bounded too.
         refused("unparsed-first", &[("Payload/A.app/GoogleService-Info.plist", b"not a plist"), ("Payload/A.app/Info.plist", INFO)], "Payload/A.app/GoogleService-Info.plist isn't a plist");
         refused("big-first", &[("Payload/A.app/GoogleService-Info.plist", &vec![b' '; 2048]), ("Payload/A.app/Info.plist", INFO)], "Payload/A.app/GoogleService-Info.plist is more than 1 KB");
         assert_eq!(checked("unparsed-after", &[("Payload/A.app/Info.plist", INFO), ("Payload/A.app/GoogleService-Info.plist", b"not a plist")]), Ok("io.example.app".into()));
@@ -2438,6 +2461,29 @@ mod tests {
         std::fs::write(&not_zip, b"not a zip").unwrap();
         assert!(ipa_within(not_zip.to_str().unwrap(), 1 << 20, 1024).unwrap_err().contains("isn't an app's .ipa"));
         std::fs::remove_file(not_zip).unwrap();
+    }
+
+    #[test]
+    fn an_ipa_with_utf8_names_its_zip_doesnt_flag_is_taken() {
+        use async_zip::{base::write::ZipFileWriter, Compression, StringEncoding, ZipEntryBuilder, ZipString};
+        // Raw: written without the zip's UTF-8 flag, as macOS's zip and ditto write every name.
+        let checked = |name: &str, files: &[(&[u8], &[u8])]| {
+            let bytes = futures_lite::future::block_on(async {
+                let mut zip = ZipFileWriter::new(Vec::new());
+                for (file, data) in files { zip.write_entry_whole(ZipEntryBuilder::new(ZipString::new(file.to_vec(), StringEncoding::Raw), Compression::Deflate), data).await.unwrap(); }
+                zip.close().await.unwrap()
+            });
+            let local = bytes.windows(4).position(|w| w == [0x50, 0x4b, 0x03, 0x04]).unwrap();
+            assert_eq!(bytes[local + 7] & 0x08, 0, "the zip flags its names as UTF-8");
+            let path = std::env::temp_dir().join(format!("rr-ipa-{}-{name}.ipa", std::process::id()));
+            std::fs::write(&path, bytes).unwrap();
+            let said = ipa_within(path.to_str().unwrap(), 1 << 20, 1024);
+            std::fs::remove_file(path).unwrap();
+            said
+        };
+        assert_eq!(checked("raw-file", &[("Payload/A.app/説明.txt".as_bytes(), b"x"), (b"Payload/A.app/Info.plist", INFO)]), Ok("io.example.app".into()));
+        assert_eq!(checked("raw-app", &[("Payload/アプリ.app/Info.plist".as_bytes(), INFO)]), Ok("io.example.app".into()));
+        assert!(checked("shift-jis", &[(b"Payload/A.app/\x90\xe0.txt", b"x"), (b"Payload/A.app/Info.plist", INFO)]).unwrap_err().contains("isn't UTF-8"));
     }
 
     #[test]
