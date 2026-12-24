@@ -150,8 +150,9 @@ enum StatusFile {
     /// never shows here). The path alone isn't enough: PIDs are reused, and every
     /// `roamrun` command is a RoamRun too, so a dead owner's entry could point at
     /// an innocent one — which `down` would then SIGTERM.
-    /// No path: the process is gone, or its app was deleted under it (`brew upgrade`
-    /// does that). Then the entry's own start time has to match.
+    /// No path: the process is gone, or its app was deleted and none is in its place
+    /// (in the middle of a `brew upgrade`; an old copy put in the Trash, and that emptied).
+    /// Then the entry's own start time has to match.
     static func isOwner(path: String?, entry: Double?, live: Double?) -> Bool {
         guard let path else { return entry != nil && sameProcess(entry: entry, live: live) }
         return path.hasSuffix(".app/Contents/MacOS/RoamRun") && sameProcess(entry: entry, live: live)
