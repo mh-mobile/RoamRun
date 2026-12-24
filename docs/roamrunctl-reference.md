@@ -694,8 +694,9 @@ roamrunctl pair introduce --host <host> --to <device> [--offer <line>] [--as <na
   running `roamrun pair introduce --host <host> --to <the device as RoamRun has it saved>`;
   a Mac introducing a host that runs `roamrunctl` was not tested at the time of these notes.
 - `--offer` supplies an Xcode offer manually rather than requesting it over TCP 41830:
-  `--offer "$(ssh <far-Mac> roamrun pair xcode)"`. It is for when port 41830
-  on the host is closed. There is no equivalent `--offer` for device control.
+  `--offer "$(ssh <far-Mac> /Applications/RoamRun.app/Contents/MacOS/RoamRun pair xcode)"`
+  (by its full path: a command run by ssh usually doesn't find `roamrun` alone). It is for when
+  port 41830 on the host is closed. There is no equivalent `--offer` for device control.
 - `--as` requests the device name saved by the host. The host can reject that name;
   for an Xcode pairing, the printed device record can then be added manually using
   `roamrun devices add <line> --as <different-name>`. A `roamrunctl` host gives its own

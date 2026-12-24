@@ -264,7 +264,7 @@ the tunnel and Xcode has to run again.
     pair introduce --host <far Mac> --to <the device's Tailscale name>` → the device lists the far
     Mac, the code from Device Hub → both say saved, `roamrun up <name>` on the far Mac → Ready,
     and nothing is left announced or listening on either (`pgrep roamrunctl`, `lsof -nP
-    -iTCP:41830`; on Windows `Get-Process roamrunctl`, `netstat -an | findstr 41830`). The same with `--offer "$(ssh <far Mac> roamrun pair xcode)"` and no `--with`:
+    -iTCP:41830`; on Windows `Get-Process roamrunctl`, `netstat -an | findstr 41830`). The same with `--offer "$(ssh <far Mac> /Applications/RoamRun.app/Contents/MacOS/RoamRun pair xcode)"` and no `--with`:
     a line on stdout that `roamrun devices add` takes. `roamrun pair control --with <that
     machine>` with the app open on the far Mac, roamrunctl run by yourself: the code shows there,
     typed → both say paired and switched on. On Windows, the same three. On a Mac without RoamRun

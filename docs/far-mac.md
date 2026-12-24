@@ -168,10 +168,13 @@ Each command prints its line alone on standard output, so with ssh to the far Ma
 be copied by hand:
 
 ```sh
-OFFER=$(ssh cloud-mac roamrun pair xcode) &&
+OFFER=$(ssh cloud-mac /Applications/RoamRun.app/Contents/MacOS/RoamRun pair xcode) &&
 LINE=$(roamrun pair introduce "$OFFER" --host cloud-mac --to iPhone) &&
-ssh cloud-mac roamrun devices add "$LINE"
+ssh cloud-mac /Applications/RoamRun.app/Contents/MacOS/RoamRun devices add "$LINE"
 ```
+
+The command is given by its full path there: a command run by ssh doesn't read the settings that
+put `roamrun` in a terminal's PATH, so `roamrun` alone usually ends in "command not found".
 
 None of this needs the RoamRun app open on the far Mac. The app lists the device when it is next
 opened, or within seconds if it is open.
