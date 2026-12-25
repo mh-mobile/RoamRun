@@ -133,10 +133,12 @@ roamrun up iPhone
 どのコマンドも、標準出力には、渡すべき 1 行だけを出します。そのため、離れた Mac に ssh で入れるなら、手でコピーする必要はありません。
 
 ```sh
-OFFER=$(ssh cloud-mac roamrun pair xcode) &&
+OFFER=$(ssh cloud-mac /Applications/RoamRun.app/Contents/MacOS/RoamRun pair xcode) &&
 LINE=$(roamrun pair introduce "$OFFER" --host cloud-mac --to iPhone) &&
-ssh cloud-mac roamrun devices add "$LINE"
+ssh cloud-mac /Applications/RoamRun.app/Contents/MacOS/RoamRun devices add "$LINE"
 ```
+
+離れた Mac のコマンドをフルパスで書いているのは、ssh に続けて書いたコマンドでは、`roamrun` を PATH に加えるターミナル用の設定が読み込まれないためです。`roamrun` とだけ書くと、たいていは「command not found」になります。
 
 この手順では、離れた Mac で RoamRun のアプリを開いておく必要はありません。保存したデバイスは、アプリを次に開いたとき、一覧に出ます。アプリが開いていれば、数秒で出ます。
 
