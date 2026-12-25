@@ -676,3 +676,52 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     let port = "the device's RemotePairing port on USB is 50123"
     #expect(WiredShare.withoutAddresses(port) == port)
 }
+
+/// A second share on one Mac finds the fixed port taken; any other error stays as it is.
+@Test func aSecondShareSaysOneMacSharesOneDevice() {
+    let taken = WiredShare.bindError(NWError.posix(.EADDRINUSE)).localizedDescription
+    #expect(taken.contains("42177") && taken.contains("one device at a time"))
+    #expect(WiredShare.bindError(NWError.posix(.EADDRNOTAVAIL)) as? NWError == .posix(.EADDRNOTAVAIL))
+}
+
+@Test func shareListsTheDevicesOnUSBWithTheirUDIDs() {
+    let phone = USBDevice(name: "Phone", endpoint: .init(udid: wiredUDID, address: "fe80::5%anri1"))
+    #expect(CLI.onUSB([phone]).hasSuffix(":\n  \(wiredUDID)  Phone"))
+    #expect(CLI.onUSB([]).hasPrefix("No device"))
+    #expect(USBEndpoint.of(wiredUDID.lowercased(), in: [phone]) == phone.endpoint)
+    #expect(USBEndpoint.of("00008150-0000000000000002", in: [phone]) == nil)
+}
+
+/// A share that listens but has no RemotePairing port to pass on says so, once, and the port when it comes.
+@Test func aShareSaysOnceThatThePortIsMissing() async {
+    let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
+    let ports = OSAllocatedUnfairLock<[UInt16?]>(initialState: [nil, nil, 50123])
+    let said = OSAllocatedUnfairLock<[String]>(initialState: [])
+    let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", allowedID: "nMac", endpoint: there,
+                           discover: {
+                               there
+                           },
+                           findPairingPort: { _ in
+                               ports.withLock {
+                                   $0.removeFirst()
+                               }
+                           },
+                           owner: { _ in
+                               "nMac"
+                           },
+                           onEvent: { message in
+                               said.withLock {
+                                   $0.append(message)
+                               }
+                           })
+    for _ in 0 ..< 3 {
+        await share.check()
+    }
+    let heard = said.withLock {
+        $0
+    }
+    #expect(heard.count == 2 && heard.first?.contains("wasn't found on USB") == true)
+    #expect(heard.last == "the device's RemotePairing port on USB is 50123")
+    #expect(WiredShare.portMissing(denied: true).contains("Local Network"))
+    #expect(!WiredShare.portMissing(denied: false).contains("Local Network"))
+}

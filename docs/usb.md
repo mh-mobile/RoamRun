@@ -30,6 +30,8 @@ roamrun up iPhone --via <usb-mac> -d
 roamrun status iPhone --wait 60
 ```
 
+`<device-udid>` is in the UDID column of `roamrun devices` on the Xcode Mac. If that shows `-`, run
+`roamrun share` alone on the Mac with the cable: it lists the devices plugged in, with their UDIDs.
 `<xcode-mac>` and `<usb-mac>` are each Mac's Tailscale name or Tailscale IPv4 address. Keep the
 device connected and unlocked. `status` reports `USB`, and `status --json` names the USB Mac in
 `usbVia`; `doctor` checks the USB route. Stop the bridge with `roamrun down iPhone`.
@@ -50,7 +52,8 @@ share: it still reaches the device over the device's own VPN.
 
 ## What the share lets through
 
-- It listens on TCP port 42177 of the Mac's Tailscale IPv4 address, and nowhere else.
+- It listens on TCP port 42177 of the Mac's Tailscale IPv4 address, and nowhere else. One Mac shares
+  one device at a time: a second `share` there exits 1.
 - Each connection must come from the allowed Mac's address, and Tailscale (`tailscale whois`) must
   say that address belongs to that Mac. When Tailscale can't say, the connection is refused.
 - That Mac reaches the device on two kinds of port alone:
@@ -61,8 +64,9 @@ share: it still reaches the device over the device's own VPN.
 - Lockdown (62078), RemoteServiceDiscovery (58783) and ports below 49152 are always refused.
 - Asked, the share tells the allowed Mac which device it shares (its UDID) and its RemotePairing
   port.
-- `share` prints each refusal. The share logs it too, with each change of the device's RemotePairing
-  port, under the category `usb`:
+- `share` prints each refusal. If it hasn't found the device's RemotePairing port, it says so:
+  nothing reaches the device until it has. The share logs these too, with each change of that port,
+  under the category `usb`:
   `log stream --level debug --predicate 'subsystem == "io.github.mh-mobile.roamrun" AND category == "usb"'`.
 - Bytes go through unchanged: pairing and the tunnel's encryption are between the Xcode Mac and
   the device. [SECURITY.md](../SECURITY.md) has the rest.

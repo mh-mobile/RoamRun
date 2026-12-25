@@ -29,6 +29,14 @@ enum LocalNetwork {
         }
     }
 
+    /// What a Bonjour browse answered.
+    static func note(_ error: DNSServiceErrorType) {
+        guard error == policyDenied else { return }
+        lock.withLock {
+            lastDenial = .now
+        }
+    }
+
     /// A Bonjour name is refused before any path: its resolver says PolicyDenied while the path stays satisfied.
     static func isDenial(_ unsatisfied: NWPath.UnsatisfiedReason?, _ state: NWConnection.State) -> Bool {
         switch state {

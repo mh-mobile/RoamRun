@@ -635,7 +635,7 @@ enum CLI {
         "doctor": (["--json"], 0 ... 1),
         "down": ([], 0 ... 1),
         "up": (["-v", "-d", "--via=", detachedFlag], 0 ... 1),
-        "share": (["--allow="], 1 ... 1),
+        "share": (["--allow="], 0 ... 1),
         "logs": (["--arg=", "--env=", "--url="], 0 ... 2),
         "run": (
             ["--scheme=", "--workspace=", "--project=", "--configuration=", "--logs", "--arg=", "--env=", "--url="],
