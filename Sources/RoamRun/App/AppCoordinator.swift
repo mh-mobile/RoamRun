@@ -566,9 +566,10 @@ final class AppCoordinator: ObservableObject {
         return found.port
     }
 
+    /// Whether a bridge set up from `saved` has to go elsewhere. Not over USB: it doesn't go by these.
     nonisolated static func moved(_ saved: DeviceProfile?, to at: (ip: String, port: UInt16)) -> Bool {
         saved.map {
-            $0.providerIP != at.ip || $0.remotePairingPort != at.port
+            $0.wiredPeer == nil && ($0.providerIP != at.ip || $0.remotePairingPort != at.port)
         } ?? false
     }
 
@@ -1334,6 +1335,9 @@ final class AppCoordinator: ObservableObject {
                 return profiles
             }) else { return "Found port \(found), but the device is no longer saved." }
             logStore.log("\"\(profile.displayName)\": RemotePairing port updated to \(found)", device: profile.id)
+            if updated.wiredPeer != nil {
+                return "Moved to port \(found)." // its bridge goes by the share's port: left running
+            }
             // ProxyBridge holds its profile by value — swap it in or the
             // new port only takes effect after a relaunch.
             // Also errored / standing aside: the scan is how you fix a bridge that can't reach the device.
@@ -1477,7 +1481,7 @@ final class AppCoordinator: ObservableObject {
     /// Whether a failed attempt to open device control's connection is a reason to look for the
     /// device's RemotePairing port (it can move when the device restarts): the device answered
     /// and refused the port — a device away or asleep, which doesn't answer, isn't searched —,
-    /// no bridge is at work on it (one that is finds the port itself), and it wasn't looked for
+    /// no bridge is at work on it (one that is finds the port itself: bridgeFindsPort), and it wasn't looked for
     /// in the last ten minutes: four times as long after each search that found nothing, up to
     /// a day (on cellular the device refuses every port, and each search spends its data).
     nonisolated static func controlWantsPortScan(
@@ -1494,6 +1498,19 @@ final class AppCoordinator: ObservableObject {
             } ?? true)
     }
 
+    /// Whether a bridge at work finds the device's own port: another process's, when that holds the device
+    /// (this app's then only waits for it), and none over USB.
+    nonisolated static func bridgeFindsPort(other: StatusFile.Entry?,
+                                            own: (status: BridgeStatus, route: WiredPeer?)?) -> Bool
+    {
+        if let other {
+            return other.wiredPeer == nil
+        }
+        return own.map {
+            $0.route == nil && $0.status != .off && $0.status != .local
+        } ?? false
+    }
+
     private func controlUnreached(_ id: UUID, _ why: String) {
         guard let profile = profiles.first(where: {
             $0.id == id
@@ -1502,11 +1519,9 @@ final class AppCoordinator: ObservableObject {
         if externalBridges[id] != nil {
             persist()
         }
-        var bridgeAtWork = externalBridges[id] != nil
-        switch bridges[id]?.state {
-        case .off, .local, nil: break
-        default: bridgeAtWork = true
-        }
+        let bridgeAtWork = Self.bridgeFindsPort(other: externalBridges[id], own: bridges[id].map {
+            ($0.status, $0.profile.wiredPeer)
+        })
         guard Self.controlWantsPortScan(why: why, bridgeAtWork: bridgeAtWork, lastScan: controlScans[id],
                                         misses: controlScanMisses[id] ?? 0) else { return }
         controlScans[id] = Date()

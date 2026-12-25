@@ -641,8 +641,13 @@ final class WiredShare: @unchecked Sendable {
     }
 
     private func report(_ message: String) {
-        usbLog.info("\(message, privacy: .public)")
+        usbLog.info("\(Self.withoutAddresses(message), privacy: .public)")
         onEvent(message)
+    }
+
+    /// For the system log: the share listens on IPv4 alone, so no other kind is in what it says.
+    static func withoutAddresses(_ message: String) -> String {
+        message.replacing(#/\d+\.\d+\.\d+\.\d+/#, with: "<address>")
     }
 
     func stop() {

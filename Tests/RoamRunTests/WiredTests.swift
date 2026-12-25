@@ -667,3 +667,12 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(try json(saved, nil)["usbVia"] as? String == "100.64.0.20")
     #expect(try json(saved, entry(nil))["usbVia"] is NSNull) // what runs, not what is saved
 }
+
+@Test func theShareLogsWhatItSaysWithoutAddresses() {
+    #expect(WiredShare.withoutAddresses("refused a connection from 100.64.0.9: not the allowed Mac")
+        == "refused a connection from <address>: not the allowed Mac")
+    #expect(WiredShare
+        .withoutAddresses("listening on 100.101.102.103:42177 again") == "listening on <address>:42177 again")
+    let port = "the device's RemotePairing port on USB is 50123"
+    #expect(WiredShare.withoutAddresses(port) == port)
+}

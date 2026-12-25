@@ -93,7 +93,8 @@ The app and the CLI never bridge the same device at once. Whichever starts secon
 one exception: a bridge that is standing aside or has an error can be taken over, by the app's
 Start button or by `roamrun up` (not by the app's automatic retries). A second `roamrun up` beside
 a first one does not start: it exits 0 when the first has the device ready or standing aside, and
-1 while the first is still starting or has an error.
+1 while the first is still starting or has an error. One that would go over USB beside a first one on
+another route exits 1 in each of these, and names both routes.
 
 The CLI uses the app's settings. Where you cannot reach the app's Settings window, such as over
 SSH, change them with `defaults`:
