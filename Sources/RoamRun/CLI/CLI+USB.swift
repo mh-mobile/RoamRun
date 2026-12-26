@@ -36,11 +36,19 @@ extension CLI {
         return WiredPeer(host: ip)
     }
 
+    /// The devices on USB with their UDIDs, which this Mac shows nowhere handy.
+    nonisolated static func onUSB(_ seen: [USBDevice]) -> String {
+        seen.isEmpty ? "No device is connected by USB now, or it is locked." : "Connected by USB now:" + seen.map {
+            "\n  \($0.id)  \($0.name)"
+        }
+        .joined()
+    }
+
     static func share(_ parsed: Parsed) {
         guard let udid = parsed.words.first, WiredRequest.identity(udid) != nil,
               let allowed = parsed.values["--allow"]
         else {
-            fail("usage: roamrun share <udid> --allow <Tailscale Mac name or IPv4>")
+            fail("usage: roamrun share <udid> --allow <Tailscale Mac name or IPv4>\n" + onUSB(USBDevice.discover()))
         }
         Task {
             do {
@@ -61,12 +69,11 @@ extension CLI {
                 }
                 let (own, peer) = try resolved.get()
                 guard let allowedIP = peer.ipv4 else { stop("\(allowed) has no Tailscale IPv4 address.") }
-                guard let endpoint = await Blocking.run({
-                    USBEndpoint.discover(udid: udid)
-                }) else {
-                    stop(
-                        "USB device \(udid) was not found. Connect and unlock it, then check /usr/libexec/remotectl list."
-                    )
+                let seen = await Blocking.run {
+                    USBDevice.discover()
+                }
+                guard let endpoint = USBEndpoint.of(udid, in: seen) else {
+                    stop("USB device \(udid) was not found. Connect and unlock it.\n" + onUSB(seen))
                 }
                 let client = TailscaleClient.fromSettings()
                 let share = WiredShare(localIP: own, allowedIP: allowedIP, allowedID: peer.id, endpoint: endpoint,
@@ -103,6 +110,7 @@ extension CLI {
                     "Listening on \(own):\(WiredPeer.port); allowing only \(peer.name) (\(allowedIP)). Ctrl-C to stop."
                 )
                 print("On the Xcode Mac: roamrun up <saved-device-name> --via \(own) -v")
+                await share.check() // after those lines: what it finds wrong is said last
             } catch { stop(error.localizedDescription) }
         }
     }

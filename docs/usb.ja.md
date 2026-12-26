@@ -24,7 +24,7 @@ roamrun up iPhone --via <usb-mac> -d
 roamrun status iPhone --wait 60
 ```
 
-`<xcode-mac>` と `<usb-mac>` には、それぞれの Mac の Tailscale 上の名前か、Tailscale の IPv4 アドレスを指定します。デバイスはつないだまま、ロックを解除しておきます。`status` は `USB` と表示し、`status --json` は `usbVia` にケーブルをつないだ Mac を入れます。`doctor` は USB の経路を確かめます。ブリッジは `roamrun down iPhone` で止めます。
+`<device-udid>` は、Xcode を使う Mac で `roamrun devices` を実行すると、UDID の列に出ます。そこが `-` のときは、ケーブルをつないだ Mac で `roamrun share` だけを実行してください。USB でつながっているデバイスと、その UDID を表示します。`<xcode-mac>` と `<usb-mac>` には、それぞれの Mac の Tailscale 上の名前か、Tailscale の IPv4 アドレスを指定します。デバイスはつないだまま、ロックを解除しておきます。`status` は `USB` と表示し、`status --json` は `usbVia` にケーブルをつないだ Mac を入れます。`doctor` は USB の経路を確かめます。ブリッジは `roamrun down iPhone` で止めます。
 
 ### 経路を保存する
 
@@ -36,14 +36,14 @@ Xcode を使う Mac のアプリでデバイスを選び、**Connection → Chan
 
 ## 共有が通すもの
 
-- 待ち受けるのは、その Mac の Tailscale の IPv4 アドレスの TCP ポート 42177 だけです。
+- 待ち受けるのは、その Mac の Tailscale の IPv4 アドレスの TCP ポート 42177 だけです。1 台の Mac で同時に共有できるデバイスは 1 台です。2 つ目の `share` は、終了コード 1 で終わります。
 - 接続ごとに、2 つを確かめます。まず、許可した Mac のアドレスから来ていること。次に、そのアドレスがいまその Mac のものだと、Tailscale（`tailscale whois`）が答えることです。Tailscale から答えが得られないときは、接続を断ります。
 - 許可した Mac がつながれるデバイスのポートは、次の 2 種類だけです。
   - デバイスが USB 側で広告している RemotePairing のポート。共有は、USB のインターフェイスに限って Bonjour で調べます。
   - 49152 以上のほかのポート（デバイスのトンネル）。共有を通したペアリングのセッションが開いている間と、閉じてから 30 秒未満の間だけ通します。
 - ロックダウン（62078）、RemoteServiceDiscovery（58783）、49152 未満のポートは、いつも断ります。
 - 許可した Mac から尋ねられたときは、共有しているデバイスの UDID と RemotePairing のポートを答えます。
-- `share` は、接続を断るたびにそのことを表示します。断った接続とデバイスの RemotePairing のポートの変化は、`usb` のカテゴリーでログにも残ります。
+- `share` は、接続を断るたびにそのことを表示します。デバイスの RemotePairing のポートがまだ見つからないときは、そのことも表示します。見つかるまでは、何もデバイスに届きません。断った接続、ポートが見つからないこと、ポートの変化は、`usb` のカテゴリーでログにも残ります。
   `log stream --level debug --predicate 'subsystem == "io.github.mh-mobile.roamrun" AND category == "usb"'`
 - 中身には手を加えません。ペアリングもトンネルの暗号化も、Xcode を使う Mac とデバイスの間で行われます。詳しくは [SECURITY.md](../SECURITY.md) にあります。
 

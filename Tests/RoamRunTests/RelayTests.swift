@@ -997,6 +997,7 @@ extension TimingSensitive.RelayOnLocalhost {
     /// Stopped while its listener was still starting: it said nothing is announced, so nothing may be afterwards.
     @MainActor @Test func aStandInStoppedWhileItStartsAnnouncesNothingAfterward() async throws {
         let record = LateRecord()
+        let port = Ports.band() // the ephemeral range is full of the closed connections of the tests before
         let txt = [
             "identifier": "6BF40D22-D414-41D0-BE80-7567AE75B2BC",
             "authTag": "BsVby0td",
@@ -1008,7 +1009,7 @@ extension TimingSensitive.RelayOnLocalhost {
         ]
         var said: [Introducer.Event] = []
         var (listening, stopped) = (false, false)
-        let standIn = Introducer(.init(offer: .init(port: 58701, txt: txt), farIP: "127.0.0.1", localIP: "127.0.0.1",
+        let standIn = Introducer(.init(offer: .init(port: port, txt: txt), farIP: "127.0.0.1", localIP: "127.0.0.1",
                                        interface: "lo0", accept: .ownAddress, deadline: 0.1),
                                  record: record, addressNow: {
                                      "127.0.0.1"
@@ -1038,7 +1039,7 @@ extension TimingSensitive.RelayOnLocalhost {
         #expect(!record.announced)
         #expect(said == [.ended(.stopped, clean: true)])
         #expect(await eventuallyOnMain {
-            !TailscaleClient.listening(on: 58701)
+            !TailscaleClient.listening(on: port)
         })
     }
 }

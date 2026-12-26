@@ -22,6 +22,7 @@ On top, by what the release changed:
 | `roamrun ota`, the OTA server or `tailscale serve` | 15 |
 | Pausing on cellular, sleep and wake | 16, 17, 18 |
 | Device control, its library (`Rust/RoamRunDevice`), `idevice`'s version, the Keychain | 19-26 |
+| `share`, `up --via` | 32 |
 | Windows, menus, accessibility | UI at scale and for everyone |
 
 `scripts/release-check.sh <name> <bundle id>` runs items 1-3, 5, the CLI half of 6, and 8
@@ -393,6 +394,13 @@ the tunnel and Xcode has to run again.
     waits as for an iPhone and says what to do if it is one. Once with Ctrl-C
     on the far Mac before it connected: it says nothing was saved. Once with the far Mac running
     `pair control --with`: the other Mac says that Mac doesn't stand in as it runs.
+
+## USB through another Mac
+
+32. This build on two Macs; the device, its own Wi‑Fi off, plugged into the second. There:
+    `roamrun share <udid> --allow <the Xcode Mac>`. On the Xcode Mac: `roamrun down <name>`, then
+    `roamrun up <name> --via <the second Mac> -d` → Ready, and `roamrun status <name>` says USB; item 4.
+    The cable out and in → Ready by itself. Tailscale off and on again on the second Mac → the same.
 
 ## Debug logs worth a look after an iOS or Xcode update
 
