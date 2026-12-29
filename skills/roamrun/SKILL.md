@@ -191,7 +191,8 @@ introduced; you can run the commands, they do the rest.
 
 For an iPhone plugged into a second Mac, use **USB Sharing** in RoamRun on that Mac (choose the
 iPhone, allow the Xcode Mac, start sharing), or run `roamrun share <udid> --allow <xcode-mac>`
-there and leave it running (`<xcode-mac>`: its Tailscale name or IPv4). Both Macs use Tailscale and the same RoamRun build. The share lets only
+there and leave it running (`<xcode-mac>`: its Tailscale name or IPv4). Both Macs use Tailscale
+and the same RoamRun build. The share lets only
 that Mac through, and only to the device's RemotePairing port and its tunnels; on a tailnet with
 restrictive access rules, TCP 42177 must be allowed from the Xcode Mac to the USB Mac.
 The Xcode Mac needs an existing pairing and a saved profile. A profile without a UDID takes the
