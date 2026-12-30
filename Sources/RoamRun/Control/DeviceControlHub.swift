@@ -247,7 +247,7 @@ final class DeviceControlHub: @unchecked Sendable {
     var onLog: (@Sendable (String, UUID) -> Void)?
     /// A background attempt to open a device's connection failed, and why.
     var onUnreached: (@Sendable (UUID, String) -> Void)?
-    /// …or opened it.
+    /// …or opened it, or found the one it has answering.
     var onReached: (@Sendable (UUID) -> Void)?
     /// A pairing made on another Mac is brought in (the file's path): the app's to do, which
     /// knows the saved devices.

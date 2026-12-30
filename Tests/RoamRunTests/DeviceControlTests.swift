@@ -1540,6 +1540,31 @@ func anInputIsInterruptedWhenItsAskerLeavesOrItsDeviceIsSwitchedOff(_ op: String
     #expect(attempts == 1 && reopened == 0)
 }
 
+/// A connection taken for gone gives way to a new one; where none can be made it goes on if it answers, unless the
+/// device refused the pairing.
+@Test func aConnectionTakenForGoneGoesOnOnlyIfNoNewOneCanBeMadeAndItAnswers() throws {
+    struct Unreachable: Error {}
+    var asked = 0
+    func renewed(opens: Bool, refused: Bool = false, answers: Bool) throws -> String? {
+        try Recovery.renewed(open: {
+            if !opens {
+                throw Unreachable()
+            }
+            return "new"
+        }, refused: {
+            refused
+        }, answers: {
+            asked += 1
+            return answers
+        })
+    }
+    #expect(try renewed(opens: true, answers: true) == "new" && asked == 0)
+    #expect(try renewed(opens: false, answers: true) == nil && asked == 1)
+    #expect(throws: Unreachable.self) { try renewed(opens: false, answers: false) }
+    #expect(throws: Unreachable.self) { try renewed(opens: false, refused: true, answers: true) }
+    #expect(asked == 2)
+}
+
 /// An install holds the device until it ends: other calls on it are answered that it is installing,
 /// install_status says how it goes, and the app's copy is removed once it ends. Only an app RoamRun's
 /// own folder holds is installed.

@@ -23,6 +23,17 @@ public enum Recovery {
             }
         }
     }
+
+    /// For a connection taken for gone: a new one, or nil to go on with the old one, which still `answers`. On cellular
+    /// no new one can be made, while the one that stands goes on working. Not where the pairing is of no use (`refused`).
+    public static func renewed<Connection>(open: () throws -> Connection, refused: () -> Bool,
+                                           answers: () -> Bool) throws -> Connection?
+    {
+        do { return try open() } catch {
+            guard !refused(), answers() else { throw error }
+            return nil
+        }
+    }
 }
 
 /// One device over one connection that is kept open; calls run one at a time, from any thread.
@@ -64,7 +75,7 @@ public final class DeviceSession: @unchecked Sendable {
     private let lock = NSLock()
     private var device: OpaquePointer?
     /// A read failed even after trying again and reopening: the connection is taken for gone
-    /// until a call works or a new one is made.
+    /// until a call works, a new one is made, or none can be made and it answers after all.
     private var broken = false
     private var refused = false
     /// What answered when a connection was last tried wasn't the device the pairing was made with.
@@ -169,29 +180,51 @@ public final class DeviceSession: @unchecked Sendable {
         }
     }
 
-    /// Opens a connection if none stands; nothing is asked of the device beyond that. One
-    /// taken for gone stays in place when no new one can be made: a later call may find it back.
+    /// Opens a connection if none stands. One taken for gone stays in place when no new one can be made: it is asked
+    /// whether it answers after all, and a later call may find it back.
     public func connect() throws {
         try lock.withLock {
             defer { noteStanding() }
             guard !closed else { throw Self.replaced }
-            guard device == nil || broken else { return }
-            let fresh = try open()
-            rr_device_close(device)
-            device = fresh
-            broken = false
-            onEvent?("opened")
+            try stand()
         }
+    }
+
+    /// Under `lock`: a connection to go on with, or why there is none.
+    private func stand() throws {
+        guard let old = device else {
+            device = try open()
+            onEvent?("opened")
+            return
+        }
+        guard broken else { return }
+        if let fresh = try Recovery.renewed(open: open, refused: {
+            refused || another
+        }, answers: {
+            Self.gone(old) == nil
+        }) {
+            rr_device_close(old)
+            device = fresh
+            onEvent?("opened")
+        } else {
+            onEvent?("no new connection can be made; the old one answers")
+        }
+        broken = false
+    }
+
+    /// What a connection asked whether it still stands said (up to some 5 s), where it doesn't.
+    private static func gone(_ device: OpaquePointer) -> String? {
+        guard let answer = rr_device_alive(device) else { return "no answer" }
+        defer { rr_string_free(answer) }
+        let said = String(cString: answer)
+        return said.contains("\"ok\":true") ? nil : said
     }
 
     /// `connect`, after asking one that stands whether it still answers (up to some 5 s): a device gone since the last
     /// check isn't taken for reached. For what can't be taken back once it is said to have begun (an install).
     public func reach() throws {
         lock.withLock {
-            guard !closed, !broken, let device, let answer = rr_device_alive(device) else { return }
-            defer { rr_string_free(answer) }
-            let said = String(cString: answer)
-            guard !said.contains("\"ok\":true") else { return }
+            guard !closed, !broken, let device, let said = Self.gone(device) else { return }
             broken = true
             noteStanding()
             onEvent?("found gone: \(said)")
@@ -206,11 +239,7 @@ public final class DeviceSession: @unchecked Sendable {
     public func check() {
         guard lock.try() else { return }
         defer { lock.unlock() }
-        guard !closed, !broken, let device else { return }
-        guard let answer = rr_device_alive(device) else { return }
-        defer { rr_string_free(answer) }
-        let said = String(cString: answer)
-        guard !said.contains("\"ok\":true") else { return }
+        guard !closed, !broken, let device, let said = Self.gone(device) else { return }
         broken = true
         noteStanding()
         onEvent?("found gone: \(said)")
@@ -519,10 +548,10 @@ public final class DeviceSession: @unchecked Sendable {
                     rr_flag_lower(stopping)
                 }
             }
-            if device == nil {
-                device = try open()
+            // A read finds out by itself (see `Recovery.run`). What is sent once isn't sent on one taken for gone.
+            if device == nil || (broken && !repeatable) {
+                try stand()
                 noteStanding() // open while what follows holds it, an install for minutes
-                onEvent?("opened")
             }
             do {
                 let result = try recovering(repeatable: repeatable, body)

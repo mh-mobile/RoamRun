@@ -136,7 +136,8 @@ final class AppCoordinator: ObservableObject {
                 self?.controlUnreached(id, why)
             }
         }
-        // Its port answers where it is saved: a port that moves later is searched for as the first time.
+        // Its port answers where it is saved, or the connection it has does: a port that moves later is searched for as
+        // the first time.
         deviceControl.onReached = { [weak self] id in
             Task { @MainActor in
                 self?.controlScanMisses[id] = nil
