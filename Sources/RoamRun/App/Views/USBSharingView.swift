@@ -20,6 +20,16 @@ struct USBSharingView: View {
         }
     }
 
+    /// The device chosen after a look, and the one chosen for the user. The only device is chosen for them; one that
+    /// stayed chosen beside another, or that they chose, is never replaced while a look misses it.
+    nonisolated static func choice(_ chosen: String, auto: String, among seen: [String]) -> (String, String) {
+        if seen.count > 1 {
+            return (chosen, "")
+        }
+        guard chosen == auto, let only = seen.first else { return (chosen, auto) }
+        return (only, only)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 12) {
@@ -105,6 +115,7 @@ struct USBSharingView: View {
                         )
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(
                         "Both Macs need Tailscale and the same version of RoamRun. The device must already be paired with your Xcode Mac and saved in RoamRun there."
@@ -168,11 +179,7 @@ struct USBSharingView: View {
         .task {
             while !Task.isCancelled {
                 await sharing.refresh()
-                // A device they chose stays chosen while a look misses it: never another in its place.
-                if device == nil, deviceID == autoID, sharing.devices.count == 1 {
-                    autoID = sharing.devices[0].id
-                    deviceID = autoID
-                }
+                (deviceID, autoID) = Self.choice(deviceID, auto: autoID, among: sharing.devices.map(\.id))
                 try? await Task.sleep(for: .seconds(10))
             }
         }

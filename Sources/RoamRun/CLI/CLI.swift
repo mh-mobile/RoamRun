@@ -151,6 +151,7 @@ enum CLI {
                                      with the reason)
       down <name>                    Stop a bridge, whether the app or another `roamrun up` runs it
       share <udid> --allow <Mac>     Share one USB-connected device with one Tailscale Mac until Ctrl-C
+                                     (alone: lists the devices on USB with their UDIDs)
       up <name> --via <Mac> [-v] [-d]
                                      Use that Mac's USB share (both Macs need this RoamRun build,
                                      and the device must already be paired with this Mac);

@@ -402,7 +402,7 @@ the tunnel and Xcode has to run again.
     `roamrun up <name> --via <the second Mac> -d` → Ready, and `roamrun status <name>` says USB; item 4.
     The cable out and in → Ready by itself. Tailscale off and on again on the second Mac → the same.
     **Stop Sharing** in the second Mac's app stops that share; then share from its USB Sharing window → Ready
-    by itself, and with Tailscale off there the window doesn't say Sharing.
+    by itself, and with Tailscale off there the window says **Not reachable over Tailscale**, not a green **Sharing**.
 
 ## Debug logs worth a look after an iOS or Xcode update
 

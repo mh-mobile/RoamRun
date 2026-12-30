@@ -490,7 +490,8 @@ final class AppCoordinator: ObservableObject {
 
     /// The menu bar icon and what VoiceOver says of it. Bridges first: the menu itself always names a share.
     var menuBarIcon: (symbol: String, label: String) {
-        Self.menuBarIcon(overallStatus, share: usbSharing.now)
+        let status = overallStatus
+        return Self.menuBarIcon(status == .off && usbSharing.starting ? .starting : status, share: usbSharing.now)
     }
 
     nonisolated static func menuBarIcon(_ status: BridgeStatus,

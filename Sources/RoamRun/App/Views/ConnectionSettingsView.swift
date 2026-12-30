@@ -68,7 +68,7 @@ struct ConnectionSettingsView: View {
                         .help("Refresh Macs")
                     }
                     Text(
-                        "On that Mac, open RoamRun → USB Sharing, select the device, and allow this Mac. Keep the device connected and unlocked."
+                        "On that Mac, open RoamRun → USB Sharing, choose the device and this Mac, then Start Sharing. Keep the device connected and unlocked."
                     )
                     .font(.callout)
                     .foregroundStyle(.secondary)

@@ -113,11 +113,6 @@ extension CLI {
                                            }
                                        })
                 try await share.start()
-                shareRecord = ShareRecord(pid: getpid(), started: StatusFile.myStart, udid: endpoint.udid,
-                                          device: seen.first {
-                                              WiredRequest.identity($0.id) == WiredRequest.identity(udid)
-                                          }?.name,
-                                          mac: peer.name, connected: true)
                 var sources: [AnyObject] = [share]
                 for sig in [SIGINT, SIGTERM, SIGHUP] {
                     signal(sig, SIG_IGN)
@@ -138,6 +133,13 @@ extension CLI {
                 )
                 print("On the Xcode Mac: roamrun up <saved-device-name> --via \(own) -v")
                 await share.check() // after those lines: what it finds wrong is said last
+                // For the app, once it is known whether the device's port is there.
+                let state = share.state
+                shareRecord = ShareRecord(pid: getpid(), started: StatusFile.myStart, udid: endpoint.udid,
+                                          device: seen.first {
+                                              WiredRequest.identity($0.id) == WiredRequest.identity(udid)
+                                          }?.name,
+                                          mac: peer.name, connected: state.connected, trouble: state.trouble)
             } catch { stop(error.localizedDescription) }
         }
     }

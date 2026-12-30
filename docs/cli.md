@@ -46,7 +46,7 @@ What each command does, more exactly:
   seconds. It looks for the device every 5 seconds:
   while a look doesn't find it, nothing new is taken, and the connections it carries end when the
   device is back at another address or wasn't found three times in a row. It exits 1 when the
-  device or the Mac isn't found, or another `share` already runs on this Mac. Run without
+  device or the Mac isn't found, or this Mac already shares a device, from Terminal or the app. Run without
   arguments, it lists the devices on USB with their UDIDs, and exits 2. While it runs, the app on
   that Mac shows it and can stop it.
   [usb.md](usb.md) says what it lets through.

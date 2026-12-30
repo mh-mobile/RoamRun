@@ -21,12 +21,12 @@ struct USBShareNow: Equatable {
         case .offline:
             return (
                 "Not reachable over Tailscale",
-                "This Mac no longer has the Tailscale address it shares on. Turn Tailscale on; "
+                "This Mac isn't listening on its Tailscale address now. Turn Tailscale on; "
                     + "if its address changed, stop sharing and start it again."
             )
         case .noPort:
             return ("Can't reach the device", "The device is on the cable, but its RemotePairing port wasn't found, so "
-                + "nothing reaches it yet. Keep it unlocked; RoamRun keeps looking.")
+                + "the other Mac may not reach it now. Keep it unlocked; RoamRun keeps looking.")
         case .denied:
             return ("Local network blocked", "macOS is blocking access to the local network, so nothing reaches the "
                 +

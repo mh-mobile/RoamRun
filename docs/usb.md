@@ -9,8 +9,11 @@ bridges through it with `roamrun up <name> --via <usb-mac>`. Traffic follows
 
 - Both Macs on the same tailnet, each running the same RoamRun build.
 - The Xcode Mac already paired with the device, and the device saved in RoamRun there. The share
-  pairs nothing: it carries the Xcode Mac's own pairing. A device saved without its UDID gets it
+  pairs nothing: it carries the Xcode Mac's own pairing. If the two aren't paired yet, plug the device into
+  the Xcode Mac once and add it in RoamRun there, or see [far-mac.md](far-mac.md). A device saved without its UDID gets it
   from the share; RoamRun keeps it once the Xcode Mac's pairing names the same device.
+- On the Mac with the cable, RoamRun allowed in System Settings › Privacy & Security › Local Network;
+  for `roamrun share`, your terminal app too.
 - On a tailnet with restrictive access rules (ACLs or grants), TCP port 42177 allowed from the
   Xcode Mac to the Mac with the cable.
 
@@ -24,7 +27,8 @@ or quitting the app ends it. Or leave this running in Terminal (Ctrl-C stops it)
 roamrun share <device-udid> --allow <xcode-mac>
 ```
 
-On the Xcode Mac:
+On the Xcode Mac, in the app: [save the route](#saving-the-route). Or in Terminal, where `iPhone` is
+the device's name in RoamRun:
 
 ```sh
 roamrun down iPhone                     # if a bridge already runs
@@ -33,7 +37,8 @@ roamrun status iPhone --wait 60
 ```
 
 `<device-udid>` is in the UDID column of `roamrun devices` on the Xcode Mac. If that shows `-`, run
-`roamrun share` alone on the Mac with the cable: it lists the devices plugged in, with their UDIDs.
+`roamrun share` alone on the Mac with the cable: it lists the devices plugged in, with their UDIDs
+(and exits 2).
 `<xcode-mac>` and `<usb-mac>` are each Mac's Tailscale name or Tailscale IPv4 address. Keep the
 device connected and unlocked. `status` reports `USB`, and `status --json` names the USB Mac in
 `usbVia`; `doctor` checks the USB route. Stop the bridge with `roamrun down iPhone`.
@@ -41,7 +46,8 @@ device connected and unlocked. `status` reports `USB`, and `status --json` names
 ### Saving the route
 
 In the app on the Xcode Mac, select the device, then **Connection → Change… → USB on another Mac**,
-choose the Mac with the cable and save. The app's bridge and plain `roamrun up` then use that route.
+choose the Mac with the cable, then **Save Connection**. If the bridge is off, press **Start Bridge**.
+The app's bridge and plain `roamrun up` then use that route.
 `--via` overrides it for one CLI bridge and saves nothing: the Connection card keeps naming the saved
 route, with a line such as `This run: USB on <usb-mac> (Terminal)` below it. The device's own address
 stays saved: **Direct to device** goes back to it. Saving moves a running bridge to the new route; one
@@ -56,9 +62,9 @@ share: it still reaches the device over the device's own VPN.
 
 While a device is shared, the app there says so and with which Mac: in the USB Sharing window, the
 menu bar, the sidebar (also for a device not saved there) and the device's page. That goes for a
-share started in Terminal too, and **Stop Sharing** stops either. When the cable is out, this Mac has
-lost its Tailscale address, or the device's RemotePairing port isn't found, they say that instead, as
-nothing gets through then. `roamrun share` leaves a record for this, `usb-share.json` in
+share started in Terminal too, and **Stop Sharing** stops either. It also says when the cable is out, this Mac isn't
+listening on its Tailscale address, the device's RemotePairing port isn't found, or macOS blocks the
+local network; the window and the device's page add what to do. `roamrun share` leaves a record for this, `usb-share.json` in
 `~/Library/Application Support/RoamRun`, and removes it as it ends. One left behind by a share that was
 killed isn't shown.
 
@@ -76,9 +82,10 @@ killed isn't shown.
 - Lockdown (62078), RemoteServiceDiscovery (58783) and ports below 49152 are always refused.
 - Asked, the share tells the allowed Mac which device it shares (its UDID) and its RemotePairing
   port.
-- `share` prints each connection it refuses for where it comes from or the port it asks for; one that
-  comes while the device isn't there, or asks for another device, is only closed. If it hasn't found the device's RemotePairing port, it says so:
-  nothing reaches the device until it has. The share logs these too, with each change of that port,
+- `share` prints each connection it refuses for where it comes from, or for a port of 49152 or above;
+  one that asks for a lower port or another device, or comes while the device isn't there, is only
+  closed. It also says when it doesn't find the device's RemotePairing port, and when it has: nothing
+  reaches the device before it is first found. The share logs these too, with each change of that port,
   under the category `usb`:
   `log stream --level debug --predicate 'subsystem == "io.github.mh-mobile.roamrun" AND category == "usb"'`.
 - Bytes go through unchanged: pairing and the tunnel's encryption are between the Xcode Mac and
@@ -90,8 +97,9 @@ killed isn't shown.
   nothing new is let through. The sessions it carries end when the device is back at another
   address, or wasn't found three times in a row. A debug session ends with the cable.
 - **Tailscale restarts.** The share binds its port again every 5 seconds until it can.
+  If that Mac's Tailscale address changed, stop the share and start it again.
 - **The device restarts.** The device may advertise RemotePairing on another port. The share
-  looks for it every 30 seconds, and the bridge takes it from the share when it next looks for
+  looks for it every 30 seconds, and every 5 while it isn't found; the bridge takes it from the share when it next looks for
   the device.
 - **The share stops or the cable stays out.** The bridge keeps waiting, and comes back when the
   device answers through the share again.
@@ -152,4 +160,6 @@ again by itself after 19 seconds, and a breakpoint hit through the app's share. 
 - The Mac moved back, and the iPad was unplugged, restarted and plugged in again: the bridge was Ready by
   itself, and a breakpoint hit. The iPad kept its RemotePairing port too.
 
-Not run: Tailscale restarted on the Xcode Mac, and a device that came back on another port.
+Not run: Tailscale restarted on the Xcode Mac, and a device that came back on another port. Nor, with a
+device on USB, what the app and `share` say when a second share is started or something keeps the share
+from working (other than the cable being out): the runs above are of builds before that.

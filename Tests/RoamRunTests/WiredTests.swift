@@ -572,7 +572,9 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     }
     #expect(sharing.now == nil)
     // PID 1 is alive and no RoamRun: the check itself refuses it.
-    #expect(!ShareRecord.isLive(.init(pid: 1, udid: wiredUDID, mac: "", connected: true)))
+    #expect(!ShareRecord.isLive(.init(pid: 1, started: StatusFile.startTime(of: 1), udid: wiredUDID, mac: "",
+                                      connected: true)))
+    #expect(!ShareRecord.isLive(.init(pid: getpid(), udid: wiredUDID, mac: "", connected: true))) // no start time
     // One that names the app itself is no Terminal share.
     record.pid = getpid()
     try record.write(in: dir)
@@ -849,6 +851,74 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(AppCoordinator.menuBarIcon(.off, share: nil).symbol == "iphone.slash")
 }
 
+/// The only device is chosen for the user, and never replaced by one plugged in beside it.
+@Test func aDeviceMissedByALookIsntReplacedInThePicker() {
+    var now = ("", "")
+    func look(_ seen: String...) -> String {
+        now = USBSharingView.choice(now.0, auto: now.1, among: seen)
+        return now.0
+    }
+    #expect(look() == "" && look("A") == "A")
+    #expect(look("A", "B") == "A" && look("B") == "A" && look("A") == "A")
+    now = ("A", "A")
+    #expect(look() == "A" && look("B") == "B") // the cable moved to another device
+    now = ("A", "B") // chosen by hand
+    #expect(look("B") == "A")
+    now = ("", "")
+    #expect(look("A", "B") == "")
+}
+
+/// A port known at this address may be missed twice; the third look tells, and so does the one that finds it again.
+@Test func aPortThatStaysMissingIsToldAndItsReturnToo() async {
+    let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
+    let ports = OSAllocatedUnfairLock<[UInt16?]>(initialState: [50123, nil, nil, nil, 50123, nil, 50123])
+    let told = OSAllocatedUnfairLock<[ShareTrouble?]>(initialState: [])
+    let said = OSAllocatedUnfairLock<[String]>(initialState: [])
+    let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", allowedID: "nMac", endpoint: there,
+                           discover: {
+                               there
+                           },
+                           findPairingPort: { _ in
+                               ports.withLock {
+                                   $0.removeFirst()
+                               }
+                           },
+                           owner: { _ in
+                               "nMac"
+                           },
+                           onEvent: { message in
+                               said.withLock {
+                                   $0.append(message)
+                               }
+                           },
+                           hasAddress: { _ in
+                               true
+                           },
+                           onTrouble: { trouble in
+                               told.withLock {
+                                   $0.append(trouble)
+                               }
+                           },
+                           pairingEvery: 0)
+    for look in 1 ... 7 {
+        await share.check()
+        if look == 4 {
+            #expect(share.state.connected && share.state.trouble != nil)
+        }
+    }
+    let heard = said.withLock {
+        $0
+    }
+    let port = "the device's RemotePairing port on USB is 50123"
+    // Another test's denial makes each miss count at once: the first and last words are the same.
+    #expect(heard.first == port && heard.last == port && heard.contains {
+        $0.contains("wasn't found on USB")
+    })
+    #expect(share.state.trouble == nil && told.withLock {
+        $0.count
+    } >= 2)
+}
+
 @Test func thisMacIsNamedAsTheOtherOneListsIt() {
     #expect(USBSharingController.label(dnsName: "macbook-pro.tail1234.ts.net.", ips: ["fd7a::1", "100.64.0.20"])
         == "macbook-pro (100.64.0.20)")
@@ -863,6 +933,7 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     let moved = USBEndpoint(udid: wiredUDID, address: "fe80::6%anri2")
     let answers = OSAllocatedUnfairLock<[USBEndpoint]>(initialState: [there, moved, moved, moved])
     let ports = OSAllocatedUnfairLock<[UInt16?]>(initialState: [50123, nil, 50123])
+    let said = OSAllocatedUnfairLock<[String]>(initialState: [])
     let told = OSAllocatedUnfairLock<[ShareTrouble?]>(initialState: [])
     let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", allowedID: "nMac", endpoint: there,
                            discover: {
@@ -878,6 +949,11 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
                            owner: { _ in
                                "nMac"
                            },
+                           onEvent: { message in
+                               said.withLock {
+                                   $0.append(message)
+                               }
+                           },
                            hasAddress: { _ in
                                true
                            },
@@ -889,6 +965,9 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     for _ in 0 ..< 4 { // the last isn't due a look: the port is known there again
         await share.check()
     }
+    #expect(said.withLock {
+        $0.count
+    } == 3) // found, not found there, found again on the same port
     let heard = told.withLock {
         $0
     }

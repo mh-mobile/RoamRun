@@ -408,9 +408,9 @@ bounded.
   stops its own share, not one started in Terminal, and nothing starts a share again by itself.
   Each connection must come from the allowed Mac's address,
   and Tailscale (`tailscale whois`) must say that address is that Mac's now; when
-  Tailscale can't say, the connection is refused. A connection refused for where it comes from or
-  the port it asks for is logged, and printed in Terminal; one that comes while the device isn't
-  there, or asks for another device, is only closed.
+  Tailscale can't say, the connection is refused. A connection refused for where it comes from, or
+  for a port of 49152 or above, is logged, and printed in Terminal; one that asks for a lower port
+  or another device, or comes while the device isn't there, is only closed.
   The allowed Mac reaches the device's USB address on two kinds of port alone: the
   RemotePairing port the device advertises over USB (looked up with Bonjour on that
   interface), and, while a pairing session through the share is open or closed less
@@ -482,8 +482,9 @@ bounded.
   asks `tailscale serve` to carry one port of its own, which tailscaled remembers. Admin rights only
   if you install the CLI and `/usr/local/bin` isn't writable (a password prompt).
 - Files: `~/Library/Application Support/RoamRun/` (device profiles, mode 0600,
-  bridge status, `usb-share.json`, 0600, while `roamrun share` runs — the device's UDID and name, the
-  allowed Mac's name and the process, which **Stop Sharing** in the app ends — and `ota/` — the .ipa files you stored, 5 per app), `~/Library/Logs/RoamRun/`, and the
+  bridge status, `usb-share.json`, 0600 — the device's UDID and name, the allowed Mac's name and the
+  process, which **Stop Sharing** in the app ends; `roamrun share` removes it as it ends, and one that
+  was killed leaves it until the next — and `ota/` — the .ipa files you stored, 5 per app), `~/Library/Logs/RoamRun/`, and the
   `io.github.mh-mobile.roamrun` defaults (`com.roamrun.app` before 0.1.12).
   With device control: its socket, the looks on their way to whoever asked, and apps on their way
   to an install (`install-*/` copies, and `upload-*.ipa` files sent to `roamrun mcp --http`, up to
