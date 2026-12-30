@@ -25,8 +25,11 @@ struct USBShareNow: Equatable {
                     + "if its address changed, stop sharing and start it again."
             )
         case .noPort:
-            return ("Can't reach the device", "The device is on the cable, but its RemotePairing port wasn't found, so "
-                + "the other Mac may not reach it now. Keep it unlocked; RoamRun keeps looking.")
+            return (
+                "The device's port isn't found",
+                "The device is on the cable, but its RemotePairing port wasn't found, so "
+                    + "the other Mac may not reach it now. Keep it unlocked; RoamRun keeps looking."
+            )
         case .denied:
             return ("Local network blocked", "macOS is blocking access to the local network, so nothing reaches the "
                 +

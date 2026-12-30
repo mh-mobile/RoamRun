@@ -667,6 +667,7 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
     let answers = OSAllocatedUnfairLock<[USBEndpoint?]>(initialState: [there, nil, there])
     let reports = OSAllocatedUnfairLock<[USBEndpoint?]>(initialState: [])
+    let looks = OSAllocatedUnfairLock(initialState: 0)
     let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", allowedID: "nMac", endpoint: there,
                            discover: {
                                answers.withLock {
@@ -674,7 +675,10 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
                                }
                            },
                            findPairingPort: { _ in
-                               49152
+                               looks.withLock {
+                                   $0 += 1
+                               }
+                               return 49152
                            },
                            owner: { _ in
                                "nMac"
@@ -693,6 +697,9 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(reports.withLock {
         $0
     } == [nil, there])
+    #expect(looks.withLock {
+        $0
+    } == 2) // back: its port is looked for at once, not 30 s after the last look
 }
 
 /// Over USB a closed control channel gets the same wait as any other before the link reads
@@ -847,7 +854,7 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(alone.symbol == "cable.connector" && alone.label == "RoamRun: USB sharing: shared with Mac Studio")
     let both = AppCoordinator.menuBarIcon(.waiting, share: share(.noPort))
     #expect(both.symbol == "iphone" && both.label.contains(BridgeStatus.waiting.title))
-    #expect(both.label.hasSuffix("Can't reach the device"))
+    #expect(both.label.hasSuffix("The device's port isn't found"))
     #expect(AppCoordinator.menuBarIcon(.off, share: nil).symbol == "iphone.slash")
 }
 

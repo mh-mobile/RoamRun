@@ -783,12 +783,10 @@ final class WiredShare: @unchecked Sendable {
                     pairingPort = port
                     return "the device's RemotePairing port on USB is \(port)"
                 }
-                // A look or two may miss a port known at this address, and more while a pairing session shows that
-                // it works; macOS's denial counts at once.
+                // A look or two may miss a port known at this address; macOS's denial counts at once.
                 pairingMisses += 1
                 let denied = LocalNetwork.denied
-                pairingTrouble = denied ? .denied : pairingMisses >= Self.tolerated && pairingSessions == 0
-                    ? .noPort : nil
+                pairingTrouble = denied ? .denied : pairingMisses >= Self.tolerated ? .noPort : nil
                 guard pairingTrouble != nil, pairingTrouble != said, !stopped else { return nil }
                 said = pairingTrouble
                 return Self.portMissing(denied: denied)

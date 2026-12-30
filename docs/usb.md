@@ -65,7 +65,8 @@ While a device is shared, the app there says so and with which Mac: in the USB S
 menu bar, the sidebar (also for a device not saved there) and the device's page. That goes for a
 share started in Terminal too, and **Stop Sharing** stops either. It also says when the cable is out, this Mac isn't
 listening on its Tailscale address, the device's RemotePairing port isn't found, or macOS blocks the
-local network; the window and the device's page add what to do. `roamrun share` leaves a record for this, `usb-share.json` in
+local network (in the sidebar, in place of the Mac's name); the window and the device's page add what
+to do. `roamrun share` leaves a record for this, `usb-share.json` in
 `~/Library/Application Support/RoamRun`, and removes it as it ends. One left behind by a share that was
 killed isn't shown.
 
@@ -98,7 +99,9 @@ killed isn't shown.
   nothing new is let through. The sessions it carries end when the device is back at another
   address, or wasn't found three times in a row. A debug session ends with the cable.
 - **Tailscale restarts.** The share binds its port again every 5 seconds until it can.
-  If that Mac's Tailscale address changed, stop the share and start it again.
+  If the Tailscale address of the Mac with the cable changed, stop the share and start it again. Then,
+  on the Xcode Mac, choose that Mac again under **Connection → Change…** and save, or run
+  `roamrun down iPhone` and `up --via` again.
 - **The device restarts.** The device may advertise RemotePairing on another port. The share
   looks for it every 30 seconds, and every 5 while it isn't found; the bridge takes it from the share when it next looks for
   the device.
@@ -163,4 +166,4 @@ again by itself after 19 seconds, and a breakpoint hit through the app's share. 
 
 Not run: Tailscale restarted on the Xcode Mac, and a device that came back on another port. Nor, with a
 device on USB, what the app and `share` say when a second share is started or something keeps the share
-from working (other than the cable being out): the runs above are of builds before that.
+from working: the runs above are of builds before that.
