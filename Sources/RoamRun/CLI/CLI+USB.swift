@@ -106,9 +106,14 @@ extension CLI {
                                        },
                                        onEvent: { message in
                                            print(message)
+                                       },
+                                       onTrouble: { trouble in
+                                           Task { @MainActor in
+                                               shareRecord?.trouble = trouble
+                                           }
                                        })
                 try await share.start()
-                shareRecord = ShareRecord(pid: getpid(), started: StatusFile.myStart, udid: udid,
+                shareRecord = ShareRecord(pid: getpid(), started: StatusFile.myStart, udid: endpoint.udid,
                                           device: seen.first {
                                               WiredRequest.identity($0.id) == WiredRequest.identity(udid)
                                           }?.name,

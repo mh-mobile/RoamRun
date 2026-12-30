@@ -28,7 +28,7 @@ struct USBSharingView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("USB Sharing").font(.title2.weight(.semibold))
-                    Text("Use an iPhone plugged into this Mac from Xcode on another Mac.")
+                    Text("Use an iPhone or iPad plugged into this Mac from Xcode on another Mac.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -36,17 +36,17 @@ struct USBSharingView: View {
 
             if let share = sharing.now {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label(share.connected ? "Sharing \(coordinator.name(of: share))" : "Waiting for the USB device",
-                          systemImage: share.connected ? "checkmark.circle.fill" : "cable.connector")
+                    Label(share.problem?.short ?? "Sharing \(coordinator.name(of: share))",
+                          systemImage: share.problem == nil ? "checkmark.circle.fill" : "exclamationmark.triangle")
                         .font(.headline)
-                        .foregroundStyle(share.connected ? Color.green : .orange)
-                    Text("Only \(share.mac) can use this device.")
-                    Text(!share.connected
-                        ? "Reconnect and unlock the device. Sharing resumes when it becomes available."
-                        : share.terminalPID == nil
-                        ? "Keep RoamRun open and the device connected. Sharing continues when you close this window."
-                        : "Keep the device connected.")
+                        .foregroundStyle(share.problem == nil ? Color.green : .orange)
+                    Text("Only \(share.mac) can use \(coordinator.name(of: share)) through this share.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(share.problem?.advice ?? (share.terminalPID == nil
+                            ? "Keep RoamRun open and the device connected. Sharing continues when you close this window."
+                            : "Keep the device connected."))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let pid = share.terminalPID {
                         Label("Running from Terminal (roamrun share, pid \(String(pid)))", systemImage: "terminal")
                             .font(.callout)
@@ -57,10 +57,12 @@ struct USBSharingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 12).fill(.quaternary.opacity(0.5)))
                 Text(
-                    "On \(share.mac), select the saved device in RoamRun. Under Connection, choose USB on another Mac and select this Mac."
+                    "On \(share.mac), open RoamRun and select the device. Connection → Change… → USB on another Mac: choose \(sharing.thisMac ?? "this Mac"), then Save Connection. If the bridge is off, press Start Bridge."
                 )
                 .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Connected device").font(.headline)
@@ -71,7 +73,7 @@ struct USBSharingView: View {
                             }
                             Text(sharing
                                 .refreshing ? "Looking for USB devices…" :
-                                "Connect and unlock your iPhone to see it here.")
+                                "Connect and unlock your iPhone or iPad to see it here.")
                                 .foregroundStyle(.secondary)
                         }
                     } else {
@@ -97,15 +99,18 @@ struct USBSharingView: View {
                     .labelsHidden()
                     .accessibilityIdentifier("usb-allowed-mac-picker")
                     if sharing.macs.isEmpty, !sharing.refreshing, sharing.discoveryError == nil {
-                        Text("No other Macs found. Connect your Xcode Mac to Tailscale, then refresh.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                        Text(
+                            "No other Macs found. Connect your Xcode Mac to Tailscale, then refresh. If Xcode is on this Mac, use Add Device instead."
+                        )
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                     }
                     Text(
-                        "Both Macs need Tailscale. The iPhone must already be paired with your Xcode Mac and saved in RoamRun there."
+                        "Both Macs need Tailscale and the same version of RoamRun. The device must already be paired with your Xcode Mac and saved in RoamRun there."
                     )
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .disabled(sharing.starting)
             }
@@ -157,8 +162,15 @@ struct USBSharingView: View {
         .padding(24)
         .frame(width: 510)
         .task {
+            sharing.opened()
             while !Task.isCancelled {
                 await sharing.refresh()
+                if device == nil {
+                    deviceID = "" // unplugged: another one can be chosen for the user again
+                }
+                if mac == nil, !sharing.macs.isEmpty {
+                    macID = ""
+                }
                 if deviceID.isEmpty, sharing.devices.count == 1 {
                     deviceID = sharing.devices[0].id
                 }

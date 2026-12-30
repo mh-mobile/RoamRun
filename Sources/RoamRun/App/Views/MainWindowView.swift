@@ -122,7 +122,7 @@ struct MainWindowView: View {
                 } label: {
                     Label("USB Sharing", systemImage: "cable.connector")
                 }
-                .help("USB Sharing")
+                .help("Let Xcode on another Mac use a device plugged into this one")
                 .accessibilityIdentifier("open-usb-sharing")
             }
             if coordinator.profiles.count > 1 {
@@ -221,11 +221,11 @@ private struct SharedLabel: View {
     let share: USBShareNow
 
     var body: some View {
-        Label(share.connected ? "Shared with \(share.mac)" : "Shared with \(share.mac) · waiting for the cable",
-              systemImage: "cable.connector")
-            .labelStyle(StatusLabelStyle(color: share.connected ? .green : .yellow))
+        Label(share.problem?.short ?? "Shared with \(share.mac)", systemImage: "cable.connector")
+            .labelStyle(StatusLabelStyle(color: share.problem == nil ? .green : .yellow))
             .font(.caption)
             .lineLimit(1)
+            .help("Shared over USB with \(share.mac)")
     }
 }
 
@@ -336,8 +336,8 @@ private struct WelcomeView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
-            Button("Share a USB Device…", action: onShare)
-                .controlSize(.large)
+            Button("Xcode on another Mac? Share a device plugged into this one…", action: onShare)
+                .buttonStyle(.link)
             cliOffer
         }
         .padding(32)

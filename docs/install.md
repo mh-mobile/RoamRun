@@ -81,7 +81,7 @@ RoamRun keeps its own files in these places:
 
 | Location | Contents |
 |---|---|
-| `~/Library/Application Support/RoamRun/` | Saved devices, bridge status, device control's pairings (sealed), builds kept for over-the-air installs, and apps on their way to an install (`control/`: copies, and `.ipa` files uploaded to its MCP server over HTTP) |
+| `~/Library/Application Support/RoamRun/` | Saved devices, bridge status, a running `roamrun share` (`usb-share.json`), device control's pairings (sealed), builds kept for over-the-air installs, and apps on their way to an install (`control/`: copies, and `.ipa` files uploaded to its MCP server over HTTP) |
 | `~/Library/Logs/RoamRun/` | Logs of `roamrun up -d` |
 | `io.github.mh-mobile.roamrun` (defaults) | Settings, and which bridges were running |
 | `/usr/local/bin/roamrun` | Only if you installed the CLI from the app or with `make install-cli`. Homebrew links `/opt/homebrew/bin/roamrun` instead |
@@ -95,8 +95,8 @@ item if you turned on "Open at login", and one `tailscale serve` entry while it 
 
 To uninstall, in this order:
 
-1. Stop the bridges `roamrun up` started, with `-d` or in a terminal (`roamrun down <name>`). They
-   run without the app.
+1. Stop the bridges `roamrun up` started, with `-d` or in a terminal (`roamrun down <name>`), and a
+   `roamrun share` (Ctrl-C). They run without the app.
 2. If you installed the skill, run `roamrun init --uninstall` now, while the command still exists, and
    `roamrun init --output-dir <dir> --uninstall` for each folder you put it in with `--output-dir`.
 3. Turn off "Open at login" if you turned it on, and quit RoamRun. Quitting gives its

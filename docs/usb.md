@@ -56,8 +56,11 @@ share: it still reaches the device over the device's own VPN.
 
 While a device is shared, the app there says so and with which Mac: in the USB Sharing window, the
 menu bar, the sidebar (also for a device not saved there) and the device's page. That goes for a
-share started in Terminal too, and **Stop Sharing** stops either. `roamrun share` leaves a record for
-this, `usb-share.json` in `~/Library/Application Support/RoamRun`, and removes it as it ends.
+share started in Terminal too, and **Stop Sharing** stops either. When the cable is out, this Mac has
+lost its Tailscale address, or the device's RemotePairing port isn't found, they say that instead, as
+nothing gets through then. `roamrun share` leaves a record for this, `usb-share.json` in
+`~/Library/Application Support/RoamRun`, and removes it as it ends. One left behind by a share that was
+killed isn't shown.
 
 ## What the share lets through
 

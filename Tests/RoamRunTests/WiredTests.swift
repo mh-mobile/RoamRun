@@ -573,6 +573,13 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(sharing.now == nil)
     // PID 1 is alive and no RoamRun: the check itself refuses it.
     #expect(!ShareRecord.isLive(.init(pid: 1, udid: wiredUDID, mac: "", connected: true)))
+    // One that names the app itself is no Terminal share.
+    record.pid = getpid()
+    try record.write(in: dir)
+    sharing.refreshTerminal(in: dir) { _ in
+        true
+    }
+    #expect(sharing.now == nil)
 }
 
 @Test func aShareRemovesOnlyItsOwnRecord() throws {
@@ -782,4 +789,69 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(heard.last == "the device's RemotePairing port on USB is 50123")
     #expect(WiredShare.portMissing(denied: true).contains("Local Network"))
     #expect(!WiredShare.portMissing(denied: false).contains("Local Network"))
+}
+
+/// What the app shows of a share that runs, with the device there: each change of what keeps it from working, once.
+@Test func aShareTellsWhatKeepsItFromWorking() async {
+    let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
+    let ports = OSAllocatedUnfairLock<[UInt16?]>(initialState: [nil, nil, 50123])
+    let here = OSAllocatedUnfairLock<[Bool]>(initialState: [true, true, true, false, true])
+    let told = OSAllocatedUnfairLock<[ShareTrouble?]>(initialState: [])
+    let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", allowedID: "nMac", endpoint: there,
+                           discover: {
+                               there
+                           },
+                           findPairingPort: { _ in
+                               ports.withLock {
+                                   $0.removeFirst()
+                               }
+                           },
+                           owner: { _ in
+                               "nMac"
+                           },
+                           hasAddress: { _ in
+                               here.withLock {
+                                   $0.removeFirst()
+                               }
+                           },
+                           onTrouble: { trouble in
+                               told.withLock {
+                                   $0.append(trouble)
+                               }
+                           })
+    for _ in 0 ..< 5 {
+        await share.check()
+    }
+    let heard = told.withLock {
+        $0
+    }
+    #expect(heard.count == 4)
+    #expect(heard.first == .noPort || heard.first == .denied) // denied: another test's note
+    #expect(Array(heard.dropFirst()) == [nil, .offline, nil])
+}
+
+/// Green only while nothing keeps the other Mac from the device; the icon's words name the share.
+@Test func aShareThatCantWorkDoesntReadAsSharing() {
+    func share(connected: Bool = true, _ trouble: ShareTrouble? = nil) -> USBShareNow {
+        .init(udid: wiredUDID, mac: "Mac Studio", connected: connected, trouble: trouble)
+    }
+    #expect(share().problem == nil)
+    #expect(share(connected: false, .noPort).problem?.short == "Waiting for the cable")
+    #expect(share(.offline).problem?.short.contains("Tailscale") == true)
+    #expect(share(.noPort).problem != nil)
+    #expect(share(.denied).problem?.advice.contains("Local Network") == true)
+
+    let alone = AppCoordinator.menuBarIcon(.off, share: share())
+    #expect(alone.symbol == "cable.connector" && alone.label == "RoamRun: USB sharing: shared with Mac Studio")
+    let both = AppCoordinator.menuBarIcon(.waiting, share: share(.noPort))
+    #expect(both.symbol == "iphone" && both.label.contains(BridgeStatus.waiting.title))
+    #expect(both.label.hasSuffix("Can't reach the device"))
+    #expect(AppCoordinator.menuBarIcon(.off, share: nil).symbol == "iphone.slash")
+}
+
+@Test func thisMacIsNamedAsTheOtherOneListsIt() {
+    #expect(USBSharingController.label(dnsName: "macbook-pro.tail1234.ts.net.", ips: ["fd7a::1", "100.64.0.20"])
+        == "macbook-pro (100.64.0.20)")
+    #expect(USBSharingController.label(dnsName: "", ips: ["100.64.0.20"]) == "100.64.0.20")
+    #expect(USBSharingController.label(dnsName: "", ips: []) == nil)
 }

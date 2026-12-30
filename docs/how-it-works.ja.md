@@ -107,11 +107,13 @@ Apple Vision Pro は、向きが逆です。Vision Pro は、Mac に選ばれる
 | `App/AppCoordinator.swift` | アプリの状態。保存したデバイス、ブリッジの制御、デバイスがあるかどうかの確認、デバイス操作のペアリング |
 | `App/AppCoordinator+OTA.swift` | OTA のページ。そのサーバーと、`tailscale serve` への登録 |
 | `App/Views/` | 画面。メインウインドウ、デバイスのページ、Add Device、Settings、メニューバー |
+| `App/USBSharingController.swift` | アプリの USB 共有と、アプリに表示する `roamrun share` |
 | `App/LogStore.swift` | アクティビティログ |
 | `CLI/CLI.swift` | `roamrun` コマンド。引数の解釈、使い方の表示、各コマンドへの振り分け、`init` |
 | `CLI/CLI+Pairing.swift` | `pair` と、`devices export` / `add`。Mac どうしのペアリングと仲介 |
 | `CLI/CLI+Status.swift` | `devices`、`status`、`doctor` |
 | `CLI/CLI+Bridge.swift` | `up` と `down`、バックグラウンドで動かすブリッジ |
+| `CLI/CLI+USB.swift` | `share` と、`up --via` で指定する Mac |
 | `CLI/CLI+Install.swift` | `install`、`run`、`logs`、`ota` |
 | `CLI/CLI+Control.swift` | デバイス操作のコマンド。`look`、`tap`、`swipe`、`type` / `paste` / `press`、`elements`、`screenshot`、`key` |
 | `CLI/CLIInstaller.swift` | `/usr/local/bin/roamrun` を、アプリのバイナリにリンクする |
@@ -121,6 +123,8 @@ Apple Vision Pro は、向きが逆です。Vision Pro は、Mac に選ばれる
 | `Bridge/BridgeSupervisor.swift`、`Bridge/BridgeEnv.swift` | ブリッジをいつ始め直すかの判断と、ブリッジが外部に対して行う操作（テストでは差し替える） |
 | `Bridge/BonjourCapture.swift` | `dns-sd -Z` のゾーンダンプを解析する |
 | `Bridge/DNSServiceProxy.swift` | `dns-sd -P` の子プロセスで、代わりのレコードを公開する。残った子プロセスの後始末もする |
+| `Bridge/WiredRelay.swift` | 別の Mac につないだ USB の共有。USB につながっているデバイスと、共有が通すもの |
+| `Bridge/ShareRecord.swift` | `roamrun share` が、動いている間だけアプリのために残す記録 |
 | `Bridge/Relays.swift` | TCP の中継。ブリッジの中継は、この Mac からの接続だけを受ける。仲介の中継は、デバイスからの接続だけを受ける |
 | `Bridge/TunnelPortWatcher.swift` | `log stream` からトンネルのポートを見つけて、どのデバイスのものかを判定する |
 | `Bridge/InterfaceMonitor.swift` | LAN インターフェイスを選び、アドレスの変化を検知する |

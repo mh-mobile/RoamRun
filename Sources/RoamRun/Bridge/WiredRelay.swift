@@ -486,6 +486,14 @@ enum USBPairingPort {
     }
 }
 
+/// Why nothing gets through a share that runs, with the device on its cable.
+enum ShareTrouble: String, Codable, Sendable {
+    /// Its listener is lost, or this Mac no longer has the address it listens on.
+    case offline
+    /// The device's RemotePairing port isn't found; `denied`: while macOS blocks the local network.
+    case noPort, denied
+}
+
 /// A single USB device, reachable only from one selected Tailscale peer.
 final class WiredShare: @unchecked Sendable {
     private let queue = DispatchQueue(label: "roamrun.usb-share")
@@ -504,6 +512,9 @@ final class WiredShare: @unchecked Sendable {
     private var pairingPort: UInt16?
     private var pairingLookedAt: Date?
     private var saidMissing: Set<String> = []
+    private var lost = false // the listener, after it was up
+    private var addressHere = true
+    private var trouble: ShareTrouble?
     private var pairingSessions = 0
     private var pairingClosedAt: Date?
     private let discover: @Sendable () -> USBEndpoint?
@@ -511,9 +522,12 @@ final class WiredShare: @unchecked Sendable {
     private let owner: @Sendable (String) -> String?
     private let onEndpoint: @Sendable (USBEndpoint?) -> Void
     private let onEvent: @Sendable (String) -> Void
+    private let hasAddress: @Sendable (String) -> Bool
+    private let onTrouble: @Sendable (ShareTrouble?) -> Void
 
     /// `allowedID`: the allowed Mac's Tailscale StableID, which `owner` (whois) must name for
     /// each connection's address. `onEvent`: refusals and listener changes, for the CLI.
+    /// `onTrouble`: each change of what keeps it from working, for the app.
     init(localIP: String, allowedIP: String, allowedID: String, endpoint: USBEndpoint,
          discover: @escaping @Sendable () -> USBEndpoint?,
          findPairingPort: @escaping @Sendable (USBEndpoint) -> UInt16? = {
@@ -523,7 +537,13 @@ final class WiredShare: @unchecked Sendable {
          },
          owner: @escaping @Sendable (String) -> String?,
          onEndpoint: @escaping @Sendable (USBEndpoint?) -> Void = { _ in },
-         onEvent: @escaping @Sendable (String) -> Void = { _ in })
+         onEvent: @escaping @Sendable (String) -> Void = { _ in },
+         hasAddress: @escaping @Sendable (String) -> Bool = { ip in
+             InterfaceMonitor.allIPv4Addresses().contains {
+                 $0.ip == ip
+             }
+         },
+         onTrouble: @escaping @Sendable (ShareTrouble?) -> Void = { _ in })
     {
         self.localIP = localIP
         self.allowedIP = allowedIP
@@ -535,6 +555,8 @@ final class WiredShare: @unchecked Sendable {
         self.owner = owner
         self.onEndpoint = onEndpoint
         self.onEvent = onEvent
+        self.hasAddress = hasAddress
+        self.onTrouble = onTrouble
     }
 
     static func isTailnetIPv4(_ address: String) -> Bool {
@@ -602,6 +624,8 @@ final class WiredShare: @unchecked Sendable {
             case .ready:
                 if !self.listening {
                     self.listening = true
+                    self.lost = false
+                    self.noteTrouble()
                     bound(nil)
                 }
             case .failed(let error), .waiting(let error):
@@ -612,6 +636,8 @@ final class WiredShare: @unchecked Sendable {
                 }
                 self.listening = false
                 guard !self.stopped else { return }
+                self.lost = true
+                self.noteTrouble()
                 self
                     .report(
                         "listener on \(self.localIP):\(WiredPeer.port) lost (\(error.localizedDescription)); binding again in 5 s"
@@ -661,6 +687,21 @@ final class WiredShare: @unchecked Sendable {
             : "Keep the device unlocked; the share keeps looking.")
     }
 
+    /// On the queue: tells of a change in what keeps the share from working.
+    private func noteTrouble() {
+        guard !stopped else { return }
+        let now: ShareTrouble? = if lost || !addressHere {
+            .offline
+        } else if pairingPort == nil, pairingLookedAt != nil {
+            LocalNetwork.denied ? .denied : .noPort
+        } else {
+            nil
+        }
+        guard now != trouble else { return }
+        trouble = now
+        onTrouble(now)
+    }
+
     private func report(_ message: String) {
         usbLog.info("\(Self.withoutAddresses(message), privacy: .public)")
         onEvent(message)
@@ -699,12 +740,14 @@ final class WiredShare: @unchecked Sendable {
         }
         guard begin else { return }
         let found = await Blocking.run(discover)
+        let here = hasAddress(localIP)
         let (reported, now, lookFor) = queue.sync { () -> (Bool, USBEndpoint?, USBEndpoint?) in
             guard !stopped else {
                 checking = false
                 return (false, nil, nil)
             }
             checkedAt = .now
+            addressHere = here
             let before = presence.endpoint
             let change = presence.note(found)
             if change.dropSessions {
@@ -744,6 +787,7 @@ final class WiredShare: @unchecked Sendable {
         }
         queue.sync {
             checking = false
+            noteTrouble()
         }
         if reported {
             onEndpoint(now)

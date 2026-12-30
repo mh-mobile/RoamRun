@@ -4,13 +4,14 @@ import Foundation
 /// shared, with which Mac, and which process to stop. One share runs at a time (one port).
 struct ShareRecord: Codable, Equatable {
     var pid: Int32
-    /// When that process started, so a reused PID can't pass for it.
+    /// When that process started: a record without it, or of a PID used again, is no share.
     var started: Double?
     var udid: String
     var device: String?
     var mac: String
     /// The device is seen on USB.
     var connected: Bool
+    var trouble: ShareTrouble?
 
     typealias Liveness = (ShareRecord) -> Bool
 
@@ -38,7 +39,7 @@ struct ShareRecord: Codable, Equatable {
     }
 
     static func isLive(_ record: ShareRecord) -> Bool {
-        StatusFile.isRoamRun(pid: record.pid, started: record.started)
+        record.started != nil && StatusFile.isRoamRun(pid: record.pid, started: record.started)
     }
 
     private static func file(in dir: URL) -> URL {

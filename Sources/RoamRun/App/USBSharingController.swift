@@ -7,8 +7,31 @@ struct USBShareNow: Equatable {
     var device: String?
     var mac: String
     var connected: Bool
+    var trouble: ShareTrouble?
     /// Set for a share run in Terminal.
     var terminalPID: Int32?
+
+    /// What keeps the other Mac from using it, and what to do; nil while nothing does.
+    var problem: (short: String, advice: String)? {
+        guard connected else {
+            return ("Waiting for the cable", "Connect and unlock the device. Sharing goes on by itself.")
+        }
+        switch trouble {
+        case nil: return nil
+        case .offline:
+            return (
+                "Not reachable over Tailscale",
+                "This Mac no longer has the Tailscale address it shares on. Turn Tailscale on; "
+                    + "if its address changed, stop sharing and start it again."
+            )
+        case .noPort:
+            return ("Can't reach the device", "The device is on the cable, but its RemotePairing port wasn't found, so "
+                + "nothing reaches it yet. Keep it unlocked; RoamRun keeps looking.")
+        case .denied:
+            return ("Local network blocked", "macOS is blocking access to the local network, so nothing reaches the "
+                + "device. Turn on RoamRun in System Settings › Privacy & Security › Local Network.")
+        }
+    }
 
     func shares(_ udid: String?) -> Bool {
         udid?.caseInsensitiveCompare(self.udid) == .orderedSame
@@ -19,11 +42,14 @@ struct USBShareNow: Equatable {
 final class USBSharingController: ObservableObject {
     @Published private(set) var devices: [USBDevice] = []
     @Published private(set) var macs: [MeshDevice] = []
+    /// This Mac as the other one lists it: "name (address)".
+    @Published private(set) var thisMac: String?
     @Published private(set) var refreshing = false
     @Published private(set) var starting = false
     @Published private(set) var sharedDevice: USBDevice?
     @Published private(set) var allowedMac: MeshDevice?
     @Published private(set) var connected = false
+    @Published private(set) var trouble: ShareTrouble?
     @Published private(set) var error: String?
     @Published private(set) var discoveryError: String?
     /// A `roamrun share` in Terminal.
@@ -37,19 +63,33 @@ final class USBSharingController: ObservableObject {
 
     var now: USBShareNow? {
         if let device = sharedDevice, let mac = allowedMac {
-            return .init(udid: device.id, device: device.name, mac: mac.name, connected: connected)
+            return .init(udid: device.id, device: device.name, mac: mac.name, connected: connected, trouble: trouble)
         }
         return terminal.map {
-            .init(udid: $0.udid, device: $0.device, mac: $0.mac, connected: $0.connected, terminalPID: $0.pid)
+            .init(udid: $0.udid, device: $0.device, mac: $0.mac, connected: $0.connected, trouble: $0.trouble,
+                  terminalPID: $0.pid)
         }
     }
 
     /// With the coordinator's poll of the status file.
     func refreshTerminal(in dir: URL = ProfileStore.directory, live: ShareRecord.Liveness = ShareRecord.isLive) {
         guard Snapshot.fakeUSBDevices == nil else { return }
-        let found = ShareRecord.read(in: dir, live: live)
+        let found = ShareRecord.read(in: dir, live: live).flatMap {
+            $0.pid == getpid() ? nil : $0
+        }
         if found != terminal {
             terminal = found
+        }
+        // A start that failed on a Terminal share's port: that share shows now.
+        if found != nil, error != nil {
+            error = nil
+        }
+    }
+
+    /// The window opened: an earlier try's error is old.
+    func opened() {
+        if !starting {
+            error = nil
         }
     }
 
@@ -73,7 +113,9 @@ final class USBSharingController: ObservableObject {
             if let state = Snapshot.fakeUSBState {
                 sharedDevice = fake.first
                 allowedMac = macs.last
-                connected = state == "sharing"
+                trouble = ShareTrouble(rawValue: state)
+                connected = state == "sharing" || trouble != nil
+                thisMac = "macbook-pro (100.64.0.20)"
             }
             return
         }
@@ -85,21 +127,31 @@ final class USBSharingController: ObservableObject {
         }
         async let peers = Blocking.run {
             Result {
-                try client.listDevices()
+                try client.mesh()
             }
         }
         devices = await found
         switch await peers {
-        case .success(let all):
+        case .success(let mesh):
             discoveryError = nil
-            macs = all.filter {
-                $0.isMac && $0.ipv4.map(WiredShare.isTailnetIPv4) == true
-            }
-            .sorted {
-                $0.name.localizedStandardCompare($1.name) == .orderedAscending
-            }
+            thisMac = Self.label(dnsName: mesh.ownDNSName, ips: mesh.ownIPs)
+            macs = mesh.peers
+                .filter {
+                    $0.isMac && $0.ipv4.map(WiredShare.isTailnetIPv4) == true
+                }
+                .sorted {
+                    $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
         case .failure(let failure): discoveryError = failure.localizedDescription
         }
+    }
+
+    nonisolated static func label(dnsName: String, ips: [String]) -> String? {
+        let name = String(dnsName.prefix {
+            $0 != "."
+        })
+        guard let ip = ips.first(where: WiredShare.isTailnetIPv4) else { return name.isEmpty ? nil : name }
+        return name.isEmpty ? ip : "\(name) (\(ip))"
     }
 
     func start(device: USBDevice, allowing mac: MeshDevice) async {
@@ -121,7 +173,7 @@ final class USBSharingController: ObservableObject {
                         throw RelayError.bindFailed("Connect both Macs to Tailscale, then choose the Xcode Mac again.")
                     }
                     guard let endpoint = USBEndpoint.discover(udid: device.id) else {
-                        throw RelayError.bindFailed("Connect and unlock the selected iPhone, then try again.")
+                        throw RelayError.bindFailed("Connect and unlock the selected device, then try again.")
                     }
                     return (own, peer, endpoint)
                 }
@@ -139,6 +191,12 @@ final class USBSharingController: ObservableObject {
                                         Task { @MainActor in
                                             guard let self, self.generation == mine else { return }
                                             self.connected = endpoint != nil
+                                        }
+                                    },
+                                    onTrouble: { [weak self] trouble in
+                                        Task { @MainActor in
+                                            guard let self, self.generation == mine else { return }
+                                            self.trouble = trouble
                                         }
                                     })
             share = server
@@ -166,6 +224,7 @@ final class USBSharingController: ObservableObject {
         sharedDevice = nil
         allowedMac = nil
         connected = false
+        trouble = nil
         error = nil
     }
 }

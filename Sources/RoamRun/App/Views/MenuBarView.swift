@@ -73,14 +73,14 @@ private struct USBSharingMenuItem: View {
         } label: {
             if let share = sharing.now {
                 Text(
-                    "USB: \(coordinator.name(of: share)) — \(share.connected ? "Shared with \(share.mac)" : "Waiting for cable")"
+                    "USB: \(coordinator.name(of: share)) — Shared with \(share.mac)\(share.problem.map { " · \($0.short)" } ?? "")"
                 )
             } else {
                 Text("USB Sharing…")
             }
         }
         if sharing.now != nil || sharing.starting {
-            Button("Stop USB Sharing") {
+            Button("Stop Sharing") {
                 sharing.stopNow()
             }
         }
@@ -211,17 +211,8 @@ struct MenuBarIcon: View {
 
     private var icon: some View {
         Group {
-            if coordinator.usbSharing.now != nil && coordinator.overallStatus != .error {
-                Image(systemName: "cable.connector")
-            } else {
-                switch coordinator.overallStatus {
-                case .ready: Image(systemName: "iphone.radiowaves.left.and.right")
-                case .error: Image(systemName: "exclamationmark.triangle")
-                case .off: Image(systemName: "iphone.slash")
-                default: Image(systemName: "iphone")
-                }
-            }
+            Image(systemName: coordinator.menuBarIcon.symbol)
         }
-        .accessibilityLabel("RoamRun: \(coordinator.overallStatus.title)")
+        .accessibilityLabel(coordinator.menuBarIcon.label)
     }
 }

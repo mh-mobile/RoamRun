@@ -485,13 +485,30 @@ final class AppCoordinator: ObservableObject {
         {
             return s
         }
-        if let share = usbSharing.now {
-            return share.connected ? .ready : .waiting
-        }
-        if usbSharing.starting {
-            return .starting
-        }
         return .off
+    }
+
+    /// The menu bar icon and what VoiceOver says of it. Bridges first: the menu itself always names a share.
+    var menuBarIcon: (symbol: String, label: String) {
+        Self.menuBarIcon(overallStatus, share: usbSharing.now)
+    }
+
+    nonisolated static func menuBarIcon(_ status: BridgeStatus,
+                                        share: USBShareNow?) -> (symbol: String, label: String)
+    {
+        let share = share.map {
+            "USB sharing: " + ($0.problem?.short ?? "shared with \($0.mac)")
+        }
+        let symbol = switch status {
+        case .error: "exclamationmark.triangle"
+        case .ready: "iphone.radiowaves.left.and.right"
+        case .off: share == nil ? "iphone.slash" : "cable.connector"
+        default: "iphone"
+        }
+        let said = [status == .off && share != nil ? nil : status.title, share].compactMap {
+            $0
+        }
+        return (symbol, "RoamRun: " + said.joined(separator: ". "))
     }
 
     // MARK: - Profiles

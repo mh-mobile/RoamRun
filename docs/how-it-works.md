@@ -146,11 +146,13 @@ its own connections to the device.
 | `App/AppCoordinator.swift` | The app's state: saved devices, bridge control, presence checks, device control's pairing |
 | `App/AppCoordinator+OTA.swift` | The over-the-air page: its server, and its entry in `tailscale serve` |
 | `App/Views/` | The windows: main window, device page, Add Device, Settings, menu bar |
+| `App/USBSharingController.swift` | The app's USB sharing, and the `roamrun share` it shows |
 | `App/LogStore.swift` | The activity log |
 | `CLI/CLI.swift` | The `roamrun` command: its arguments, usage and dispatch, and `init` |
 | `CLI/CLI+Pairing.swift` | `pair`, and `devices export` / `add`: pairing and introducing across Macs |
 | `CLI/CLI+Status.swift` | `devices`, `status` and `doctor` |
 | `CLI/CLI+Bridge.swift` | `up` and `down`, and a bridge run in the background |
+| `CLI/CLI+USB.swift` | `share`, and the Mac that `up --via` names |
 | `CLI/CLI+Install.swift` | `install`, `run`, `logs` and `ota` |
 | `CLI/CLI+Control.swift` | Device control's commands: `look`, `tap`, `swipe`, `type` / `paste` / `press`, `elements`, `screenshot`, `key` |
 | `CLI/CLIInstaller.swift` | Links `/usr/local/bin/roamrun` to the app's binary |
@@ -160,6 +162,8 @@ its own connections to the device.
 | `Bridge/BridgeSupervisor.swift`, `Bridge/BridgeEnv.swift` | When a bridge is started again, and what a bridge reaches outside itself (swapped in tests) |
 | `Bridge/BonjourCapture.swift` | Parses the `dns-sd -Z` zone dump |
 | `Bridge/DNSServiceProxy.swift` | The stand-in advertisement, through a `dns-sd -P` child process, and the cleanup of ones left behind |
+| `Bridge/WiredRelay.swift` | USB through another Mac: the share, the devices on USB and what the share lets through |
+| `Bridge/ShareRecord.swift` | What `roamrun share` leaves for the app while it runs |
 | `Bridge/Relays.swift` | The TCP relay. A bridge's accepts connections from this Mac only; a stand-in's, from the device only |
 | `Bridge/TunnelPortWatcher.swift` | Finds tunnel ports in `log stream` and attributes them to their device |
 | `Bridge/InterfaceMonitor.swift` | Picks the LAN interface and notices when its address changes |

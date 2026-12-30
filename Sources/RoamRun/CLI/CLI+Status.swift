@@ -542,7 +542,7 @@ extension CLI {
                 }
                 if let known, sharesAnother(answer, known: known) {
                     check(false, "USB via \(wired.host): the share there serves another device",
-                          fix: "Stop that share, then run on that Mac `roamrun share \(known) --allow <this Mac>`, with this device connected and unlocked.")
+                          fix: "Stop that share, then share this device from that Mac, connected and unlocked: USB Sharing in its RoamRun, or `roamrun share \(known) --allow <this Mac>`.")
                 } else if let udid = known ?? shared {
                     let open = await wired.check(udid: udid, port: port)
                     check(

@@ -270,13 +270,14 @@ private struct SharedCard: View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: "cable.connector")
                 .font(.system(size: 26))
-                .foregroundStyle(share.connected ? Color.green : .yellow)
+                .foregroundStyle(share.problem == nil ? Color.green : .yellow)
                 .frame(width: 30)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Shared over USB with \(share.mac)").font(.headline)
-                Text(share.connected ? "Xcode on \(share.mac) can use this device through this Mac."
-                    : "Waiting for the USB cable. Connect and unlock the device to share it again.")
+                Text(share.problem.map {
+                    "\($0.short). \($0.advice)"
+                } ?? "Xcode on \(share.mac) can use this device through this Mac.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let pid = share.terminalPID {

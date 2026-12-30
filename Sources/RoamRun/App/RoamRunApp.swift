@@ -200,7 +200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Closes any open sheet first — otherwise AppKit won't let the app quit.
     @MainActor static func quit() {
         for window in NSApp.windows {
-            if let sheet = window.attachedSheet {
+            // Last first: one waiting behind another (USB Sharing, from the menu bar) would open and refuse too.
+            for sheet in window.sheets.reversed() {
                 window.endSheet(sheet)
             }
         }
@@ -222,7 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// `MB_FAKE_PROFILES` / `MB_FAKE_DEVICES`: see below (also without MB_SNAPSHOT, to look live).
 /// `MB_FAKE_USB` (any value): one fake USB iPhone and two fake Macs for the sharing and connection
 /// sheets, and the first fake profile set to USB. `MB_FAKE_USB_STATE=sharing` shows the sharing
-/// sheet as sharing; any other value, as waiting for the device. Nothing is shared.
+/// sheet as sharing; `offline`, `noPort` or `denied`, with that trouble; any other value, as waiting for the
+/// device. Nothing is shared.
 enum Snapshot {
     #if SNAPSHOT
         static let path = ProcessInfo.processInfo.environment["MB_SNAPSHOT"]

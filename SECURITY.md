@@ -38,7 +38,8 @@ bounded.
 - **Four commands take a connection from another host, each only while it runs:**
   `roamrun pair introduce`, from the device's LAN, and `roamrun pair xcode --with`,
   `roamrun pair control --with` and `roamrun share --allow`, from one Mac of the tailnet
-  (the next point, the one on device control, and the one on USB sharing below).
+  (the next point, the one on device control, and the one on USB sharing below). The app takes
+  what `share` takes while it shares a device itself, with its USB Sharing window closed too.
   `pair introduce` lets a Mac that was never on the device's network pair with it:
   for five minutes at most it announces that Mac's offer to pair on this Mac's LAN
   interface — on that one interface, or not at all —
@@ -402,11 +403,12 @@ bounded.
   pair-derived tunnel keys reject them. On a shared tailnet, restrict access to
   the device with Tailscale Grants / ACLs.
 - **`roamrun share <udid> --allow <Mac>`, and the app's USB Sharing window, let one
-  Mac of the tailnet reach a USB device.** Until it is stopped, or the app quits, it
-  listens on TCP port 42177 of this Mac's Tailscale IPv4
-  address, and only there. Each connection must come from the allowed Mac's address,
+  Mac of the tailnet reach a USB device.** Until it is stopped, it listens on
+  TCP port 42177 of this Mac's Tailscale IPv4 address, and only there. Quitting the app
+  stops its own share, not one started in Terminal, and nothing starts a share again by itself. Each connection must come from the allowed Mac's address,
   and Tailscale (`tailscale whois`) must say that address is that Mac's now; when
-  Tailscale can't say, the connection is refused. Refusals are logged, and printed in Terminal.
+  Tailscale can't say, the connection is refused. A connection refused for whose it is, is logged, and printed in Terminal;
+  one that comes while the device isn't there, or asks for another device, is closed without a word.
   The allowed Mac reaches the device's USB address on two kinds of port alone: the
   RemotePairing port the device advertises over USB (looked up with Bonjour on that
   interface), and, while a pairing session through the share is open or closed less
@@ -478,7 +480,8 @@ bounded.
   asks `tailscale serve` to carry one port of its own, which tailscaled remembers. Admin rights only
   if you install the CLI and `/usr/local/bin` isn't writable (a password prompt).
 - Files: `~/Library/Application Support/RoamRun/` (device profiles, mode 0600,
-  bridge status, and `ota/` — the .ipa files you stored, 5 per app), `~/Library/Logs/RoamRun/`, and the
+  bridge status, `usb-share.json`, 0600, while `roamrun share` runs — the device's UDID and name, the
+  allowed Mac's name and the process, which **Stop Sharing** in the app ends — and `ota/` — the .ipa files you stored, 5 per app), `~/Library/Logs/RoamRun/`, and the
   `io.github.mh-mobile.roamrun` defaults (`com.roamrun.app` before 0.1.12).
   With device control: its socket, the looks on their way to whoever asked, and apps on their way
   to an install (`install-*/` copies, and `upload-*.ipa` files sent to `roamrun mcp --http`, up to
