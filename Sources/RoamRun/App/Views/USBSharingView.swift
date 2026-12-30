@@ -5,6 +5,7 @@ struct USBSharingView: View {
     @ObservedObject var sharing: USBSharingController
     @Environment(\.dismiss) private var dismiss
     @State private var deviceID = ""
+    @State private var autoID = "" // the device chosen for the user, not by them
     @State private var macID = ""
 
     private var device: USBDevice? {
@@ -161,18 +162,16 @@ struct USBSharingView: View {
         }
         .padding(24)
         .frame(width: 510)
+        .onDisappear {
+            sharing.forgetError()
+        }
         .task {
-            sharing.opened()
             while !Task.isCancelled {
                 await sharing.refresh()
-                if device == nil {
-                    deviceID = "" // unplugged: another one can be chosen for the user again
-                }
-                if mac == nil, !sharing.macs.isEmpty {
-                    macID = ""
-                }
-                if deviceID.isEmpty, sharing.devices.count == 1 {
-                    deviceID = sharing.devices[0].id
+                // A device they chose stays chosen while a look misses it: never another in its place.
+                if device == nil, deviceID == autoID, sharing.devices.count == 1 {
+                    autoID = sharing.devices[0].id
+                    deviceID = autoID
                 }
                 try? await Task.sleep(for: .seconds(10))
             }

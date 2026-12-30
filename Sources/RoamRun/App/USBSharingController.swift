@@ -29,7 +29,8 @@ struct USBShareNow: Equatable {
                 + "nothing reaches it yet. Keep it unlocked; RoamRun keeps looking.")
         case .denied:
             return ("Local network blocked", "macOS is blocking access to the local network, so nothing reaches the "
-                + "device. Turn on RoamRun in System Settings › Privacy & Security › Local Network.")
+                +
+                "device. Turn on RoamRun\(terminalPID == nil ? "" : " and your terminal app") in System Settings › Privacy & Security › Local Network.")
         }
     }
 
@@ -86,11 +87,9 @@ final class USBSharingController: ObservableObject {
         }
     }
 
-    /// The window opened: an earlier try's error is old.
-    func opened() {
-        if !starting {
-            error = nil
-        }
+    /// The window closed on it: seen. One that comes later waits for the window to open.
+    func forgetError() {
+        error = nil
     }
 
     /// Stops what `now` shows; a Terminal share removes its record as it ends.
@@ -205,10 +204,11 @@ final class USBSharingController: ObservableObject {
             guard generation == mine else { server.stop()
                 return
             }
+            await server.check() // "Starting" until it is known whether the device's port is there
+            guard generation == mine else { return }
             allowedMac = peer
             sharedDevice = device
             starting = false
-            await server.check()
         } catch {
             guard generation == mine else { return }
             stop()

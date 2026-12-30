@@ -76,7 +76,8 @@ killed isn't shown.
 - Lockdown (62078), RemoteServiceDiscovery (58783) and ports below 49152 are always refused.
 - Asked, the share tells the allowed Mac which device it shares (its UDID) and its RemotePairing
   port.
-- `share` prints each refusal. If it hasn't found the device's RemotePairing port, it says so:
+- `share` prints each connection it refuses for where it comes from or the port it asks for; one that
+  comes while the device isn't there, or asks for another device, is only closed. If it hasn't found the device's RemotePairing port, it says so:
   nothing reaches the device until it has. The share logs these too, with each change of that port,
   under the category `usb`:
   `log stream --level debug --predicate 'subsystem == "io.github.mh-mobile.roamrun" AND category == "usb"'`.

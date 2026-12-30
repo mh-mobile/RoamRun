@@ -511,6 +511,8 @@ final class WiredShare: @unchecked Sendable {
     private var sessions: [UUID: WiredSession] = [:]
     private var pairingPort: UInt16?
     private var pairingLookedAt: Date?
+    private var pairingMoved = false // the device is back at another address, and its port not found there yet
+    private var pairingTrouble: ShareTrouble?
     private var saidMissing: Set<String> = []
     private var lost = false // the listener, after it was up
     private var addressHere = true
@@ -690,13 +692,7 @@ final class WiredShare: @unchecked Sendable {
     /// On the queue: tells of a change in what keeps the share from working.
     private func noteTrouble() {
         guard !stopped else { return }
-        let now: ShareTrouble? = if lost || !addressHere {
-            .offline
-        } else if pairingPort == nil, pairingLookedAt != nil {
-            LocalNetwork.denied ? .denied : .noPort
-        } else {
-            nil
-        }
+        let now = lost || !addressHere ? .offline : pairingTrouble
         guard now != trouble else { return }
         trouble = now
         onTrouble(now)
@@ -757,10 +753,11 @@ final class WiredShare: @unchecked Sendable {
             }
             if presence.endpoint != before {
                 pairingLookedAt = nil
+                pairingMoved = true
             }
             // Each 30 s, or at once while unknown or after the device came back elsewhere: a
             // restarted device advertises another port.
-            let due = pairingPort == nil || pairingLookedAt.map {
+            let due = pairingPort == nil || pairingMoved || pairingLookedAt.map {
                 Date().timeIntervalSince($0) >= 30
             } ?? true
             return (change.reported, presence.accepting, due ? presence.accepting : nil)
@@ -772,13 +769,19 @@ final class WiredShare: @unchecked Sendable {
             }
             let news = queue.sync { () -> String? in
                 pairingLookedAt = .now
-                if let port, port != pairingPort {
+                if let port {
+                    pairingMoved = false
+                    pairingTrouble = nil
+                    guard port != pairingPort else { return nil }
                     pairingPort = port
                     return "the device's RemotePairing port on USB is \(port)"
                 }
+                // One look that misses a port known at this address says nothing, unless macOS denied it.
+                let denied = LocalNetwork.denied
+                pairingTrouble = denied ? .denied : pairingPort == nil || pairingMoved ? .noPort : nil
                 // Once each: a denial can come after the first look, with macOS's question answered.
-                let missing = Self.portMissing(denied: LocalNetwork.denied)
-                guard pairingPort == nil, !stopped, saidMissing.insert(missing).inserted else { return nil }
+                let missing = Self.portMissing(denied: denied)
+                guard pairingTrouble != nil, !stopped, saidMissing.insert(missing).inserted else { return nil }
                 return missing
             }
             if let news {

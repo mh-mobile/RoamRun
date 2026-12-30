@@ -405,10 +405,12 @@ bounded.
 - **`roamrun share <udid> --allow <Mac>`, and the app's USB Sharing window, let one
   Mac of the tailnet reach a USB device.** Until it is stopped, it listens on
   TCP port 42177 of this Mac's Tailscale IPv4 address, and only there. Quitting the app
-  stops its own share, not one started in Terminal, and nothing starts a share again by itself. Each connection must come from the allowed Mac's address,
+  stops its own share, not one started in Terminal, and nothing starts a share again by itself.
+  Each connection must come from the allowed Mac's address,
   and Tailscale (`tailscale whois`) must say that address is that Mac's now; when
-  Tailscale can't say, the connection is refused. A connection refused for whose it is, is logged, and printed in Terminal;
-  one that comes while the device isn't there, or asks for another device, is closed without a word.
+  Tailscale can't say, the connection is refused. A connection refused for where it comes from or
+  the port it asks for is logged, and printed in Terminal; one that comes while the device isn't
+  there, or asks for another device, is only closed.
   The allowed Mac reaches the device's USB address on two kinds of port alone: the
   RemotePairing port the device advertises over USB (looked up with Bonjour on that
   interface), and, while a pairing session through the share is open or closed less

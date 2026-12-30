@@ -855,3 +855,42 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(USBSharingController.label(dnsName: "", ips: ["100.64.0.20"]) == "100.64.0.20")
     #expect(USBSharingController.label(dnsName: "", ips: []) == nil)
 }
+
+/// A port once found doesn't hide that the device, back at another address, isn't reached there; one missed look
+/// at the same address says nothing.
+@Test func aDeviceBackElsewhereIsntReadAsReachedByItsOldPort() async {
+    let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
+    let moved = USBEndpoint(udid: wiredUDID, address: "fe80::6%anri2")
+    let answers = OSAllocatedUnfairLock<[USBEndpoint]>(initialState: [there, moved, moved, moved])
+    let ports = OSAllocatedUnfairLock<[UInt16?]>(initialState: [50123, nil, 50123])
+    let told = OSAllocatedUnfairLock<[ShareTrouble?]>(initialState: [])
+    let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", allowedID: "nMac", endpoint: there,
+                           discover: {
+                               answers.withLock {
+                                   $0.removeFirst()
+                               }
+                           },
+                           findPairingPort: { _ in
+                               ports.withLock {
+                                   $0.removeFirst()
+                               }
+                           },
+                           owner: { _ in
+                               "nMac"
+                           },
+                           hasAddress: { _ in
+                               true
+                           },
+                           onTrouble: { trouble in
+                               told.withLock {
+                                   $0.append(trouble)
+                               }
+                           })
+    for _ in 0 ..< 4 { // the last isn't due a look: the port is known there again
+        await share.check()
+    }
+    let heard = told.withLock {
+        $0
+    }
+    #expect(heard.count == 2 && heard.first != .some(nil) && heard.last == .some(nil))
+}
