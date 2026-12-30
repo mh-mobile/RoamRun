@@ -16,7 +16,9 @@ bridges through it with `roamrun up <name> --via <usb-mac>`. Traffic follows
 
 ## Start
 
-On the Mac with the cable, leave this running (Ctrl-C stops it):
+On the Mac with the cable, open **USB Sharing** from RoamRun's toolbar or menu bar, choose the
+device and the Xcode Mac, then **Start Sharing**. Closing the window keeps sharing; **Stop Sharing**
+or quitting the app ends it. Or leave this running in Terminal (Ctrl-C stops it):
 
 ```sh
 roamrun share <device-udid> --allow <xcode-mac>
@@ -49,6 +51,13 @@ run by `roamrun up` is stopped, and the app takes over.
 
 [Device control](device-control.md) (`look`, `tap`, `type` and the others) doesn't go through the
 share: it still reaches the device over the device's own VPN.
+
+### On the Mac with the cable
+
+While a device is shared, the app there says so and with which Mac: in the USB Sharing window, the
+menu bar, the sidebar (also for a device not saved there) and the device's page. That goes for a
+share started in Terminal too, and **Stop Sharing** stops either. `roamrun share` leaves a record for
+this, `usb-share.json` in `~/Library/Application Support/RoamRun`, and removes it as it ends.
 
 ## What the share lets through
 
@@ -127,4 +136,16 @@ On the iPad Air, with the route saved as USB: plain `roamrun up` and the app's b
 and through the app's a breakpoint hit. **Direct to device** was saved from the Connection sheet; a
 connection on it wasn't tried, as the iPad's Wi-Fi was off.
 
-Not run: Tailscale restarted during a share, and a share to a Mac on another network.
+On the Mac with the cable, with no device saved there, a `roamrun share` of the iPad was stopped from
+the app, and the iPad shared again from the USB Sharing window. The bridge on the Xcode Mac was Ready
+again by itself after 19 seconds, and a breakpoint hit through the app's share. With the app sharing:
+
+- Tailscale was off for 20 seconds on the Mac with the cable. The share went on by itself, the bridge
+  stayed ready, and a breakpoint hit afterwards.
+- The Mac with the cable moved to a phone's cellular hotspot, the Xcode Mac staying on its own network.
+  The bridge was ready, a new one was Ready in 5 seconds, and a breakpoint hit. lldb took about 17
+  seconds to attach.
+- The Mac moved back, and the iPad was unplugged, restarted and plugged in again: the bridge was Ready by
+  itself, and a breakpoint hit. The iPad kept its RemotePairing port too.
+
+Not run: Tailscale restarted on the Xcode Mac, and a device that came back on another port.

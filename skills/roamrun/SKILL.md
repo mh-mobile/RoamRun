@@ -189,13 +189,13 @@ introduced; you can run the commands, they do the rest.
 
 ## 3. Get the device ready
 
-For an iPhone plugged into a second Mac, run
-`roamrun share <udid> --allow <xcode-mac>` on that Mac and leave it running (`<xcode-mac>`: its
-Tailscale name or IPv4). Both Macs use Tailscale and the same RoamRun build. The share lets only
-that Mac through, and only to the device's RemotePairing port and its tunnels; one Mac shares one
-device at a time. `<udid>` is in `roamrun devices` on the Xcode Mac, or listed by a bare
-`roamrun share` on the USB Mac. On a tailnet with restrictive access rules, TCP 42177 must be
-allowed from the Xcode Mac to the USB Mac.
+For an iPhone plugged into a second Mac, use **USB Sharing** in RoamRun on that Mac (choose the
+iPhone, allow the Xcode Mac, start sharing), or run `roamrun share <udid> --allow <xcode-mac>`
+there and leave it running (`<xcode-mac>`: its Tailscale name or IPv4). Both Macs use Tailscale
+and the same RoamRun build. The share lets only that Mac through, and only to the device's
+RemotePairing port and its tunnels; one Mac shares one device at a time. `<udid>` is in
+`roamrun devices` on the Xcode Mac, or listed by a bare `roamrun share` on the USB Mac. On a tailnet
+with restrictive access rules, TCP 42177 must be allowed from the Xcode Mac to the USB Mac.
 The Xcode Mac needs an existing pairing and a saved profile. A profile without a UDID takes the
 shared device's, kept once the Xcode Mac's pairing names the same device. If the USB Mac shares
 another device than that profile's, `up --via` says so and exits 1 without saving a UDID (with
@@ -210,7 +210,8 @@ The app can save the route (**Connection → Change… → USB on another Mac**)
 it; `--via` overrides it only for this CLI bridge, and the phone's wireless address stays saved.
 Status reports network `usb` (and the USB Mac as `usbVia` in `--json`), and doctor
 checks the USB route: the running bridge's, or with `roamrun doctor iPhone` the saved one
-while none runs. Stop sharing with Ctrl-C (docs/usb.md has the details).
+while none runs. Stop a Terminal share with Ctrl-C, either kind with **Stop Sharing** in the app
+on that Mac (docs/usb.md has the details).
 
 ```sh
 roamrun devices                       # saved devices + UDID + id (use the id for a name starting with "-")

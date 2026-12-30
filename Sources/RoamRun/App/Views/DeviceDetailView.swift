@@ -19,6 +19,9 @@ struct DeviceDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
+                if let share = coordinator.share(of: profile) {
+                    SharedCard(share: share)
+                }
                 StatusCard(profile: profile, bridge: bridge, external: external)
                 connectionCard
                 DeviceControlRow(profile: profile)
@@ -255,6 +258,42 @@ struct DeviceDetailView: View {
     private func tunnelSummary(_ ports: [UInt16]) -> String {
         guard let lo = ports.min(), let hi = ports.max() else { return "none yet" }
         return lo == hi ? "\(lo)" : "\(lo)–\(hi) (\(ports.count) ports)"
+    }
+}
+
+/// On the Mac with the cable: that this device is shared, with which Mac, and the way to stop it.
+private struct SharedCard: View {
+    @EnvironmentObject private var coordinator: AppCoordinator
+    let share: USBShareNow
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "cable.connector")
+                .font(.system(size: 26))
+                .foregroundStyle(share.connected ? Color.green : .yellow)
+                .frame(width: 30)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Shared over USB with \(share.mac)").font(.headline)
+                Text(share.connected ? "Xcode on \(share.mac) can use this device through this Mac."
+                    : "Waiting for the USB cable. Connect and unlock the device to share it again.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let pid = share.terminalPID {
+                    Label("Running from Terminal (roamrun share, pid \(String(pid)))", systemImage: "terminal")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Button("Stop Sharing") {
+                coordinator.usbSharing.stopNow()
+            }
+            .accessibilityIdentifier("stop-sharing-device")
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(.quaternary.opacity(0.35)))
     }
 }
 

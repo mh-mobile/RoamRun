@@ -137,13 +137,17 @@ enum StatusFile {
     }
 
     static func isRoamRun(_ e: Entry) -> Bool {
-        guard e.pid > 1 else { return false }
+        isRoamRun(pid: e.pid, started: e.started)
+    }
+
+    static func isRoamRun(pid: Int32, started: Double?) -> Bool {
+        guard pid > 1 else { return false }
         var buf = [CChar](repeating: 0, count: 4096)
-        let path = proc_pidpath(e.pid, &buf, UInt32(buf.count)) > 0
+        let path = proc_pidpath(pid, &buf, UInt32(buf.count)) > 0
             ? buf.withUnsafeBufferPointer {
                 String(cString: $0.baseAddress!)
             } : nil
-        return isOwner(path: path, entry: e.started, live: startTime(of: e.pid))
+        return isOwner(path: path, entry: started, live: startTime(of: pid))
     }
 
     /// Any RoamRun.app copy (proc_pidpath resolves symlinks, so a `.build/…` path

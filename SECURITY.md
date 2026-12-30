@@ -401,11 +401,12 @@ bounded.
   tailnet.** Other tailnet members can connect, but pair verification and the
   pair-derived tunnel keys reject them. On a shared tailnet, restrict access to
   the device with Tailscale Grants / ACLs.
-- **`roamrun share <udid> --allow <Mac>` lets one Mac of the tailnet reach a USB
-  device.** Until Ctrl-C it listens on TCP port 42177 of this Mac's Tailscale IPv4
+- **`roamrun share <udid> --allow <Mac>`, and the app's USB Sharing window, let one
+  Mac of the tailnet reach a USB device.** Until it is stopped, or the app quits, it
+  listens on TCP port 42177 of this Mac's Tailscale IPv4
   address, and only there. Each connection must come from the allowed Mac's address,
   and Tailscale (`tailscale whois`) must say that address is that Mac's now; when
-  Tailscale can't say, the connection is refused. Refusals are printed and logged.
+  Tailscale can't say, the connection is refused. Refusals are logged, and printed in Terminal.
   The allowed Mac reaches the device's USB address on two kinds of port alone: the
   RemotePairing port the device advertises over USB (looked up with Bonjour on that
   interface), and, while a pairing session through the share is open or closed less

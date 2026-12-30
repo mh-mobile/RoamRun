@@ -649,7 +649,8 @@ final class WiredShare: @unchecked Sendable {
     static func bindError(_ error: Error) -> Error {
         guard case .posix(.EADDRINUSE)? = error as? NWError else { return error }
         return RelayError.bindFailed("TCP port \(WiredPeer.port) is in use on this Mac, most likely by another "
-            + "`roamrun share`. One Mac shares one device at a time: stop that share first.")
+            +
+            "share (`roamrun share`, or the app's USB Sharing). One Mac shares one device at a time: stop that share first.")
     }
 
     /// Without the port every connection is refused, though the share listens.
