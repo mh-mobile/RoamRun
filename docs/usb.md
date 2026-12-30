@@ -9,8 +9,9 @@ bridges through it with `roamrun up <name> --via <usb-mac>`. Traffic follows
 
 - Both Macs on the same tailnet, each running the same RoamRun build.
 - The Xcode Mac already paired with the device, and the device saved in RoamRun there. The share
-  pairs nothing: it carries the Xcode Mac's own pairing. If the two aren't paired yet, plug the device into
-  the Xcode Mac once and add it in RoamRun there, or see [far-mac.md](far-mac.md). A device saved without its UDID gets it
+  pairs nothing: it carries the Xcode Mac's own pairing. If the two aren't paired yet,
+  [pair them once](../README.md#2-pair-the-device-with-this-mac-once) with the device plugged into the
+  Xcode Mac, or see [far-mac.md](far-mac.md). A device saved without its UDID gets it
   from the share; RoamRun keeps it once the Xcode Mac's pairing names the same device.
 - On the Mac with the cable, RoamRun allowed in System Settings › Privacy & Security › Local Network;
   for `roamrun share`, your terminal app too.

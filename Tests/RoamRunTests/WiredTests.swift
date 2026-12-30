@@ -868,6 +868,46 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     #expect(look("A", "B") == "")
 }
 
+/// Out and in again with the port missing: its return is said, though "wasn't found" came before the replug.
+@Test func aPortBackAfterAReplugIsSaid() async {
+    let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
+    let answers = OSAllocatedUnfairLock<[USBEndpoint?]>(initialState: [there, there, there, there, nil, there])
+    let ports = OSAllocatedUnfairLock<[UInt16?]>(initialState: [50123, nil, nil, nil, 50123])
+    let said = OSAllocatedUnfairLock<[String]>(initialState: [])
+    let share = WiredShare(localIP: "100.64.0.1", allowedIP: "100.64.0.2", allowedID: "nMac", endpoint: there,
+                           discover: {
+                               answers.withLock {
+                                   $0.removeFirst()
+                               }
+                           },
+                           findPairingPort: { _ in
+                               ports.withLock {
+                                   $0.removeFirst()
+                               }
+                           },
+                           owner: { _ in
+                               "nMac"
+                           },
+                           onEvent: { message in
+                               said.withLock {
+                                   $0.append(message)
+                               }
+                           },
+                           hasAddress: { _ in
+                               true
+                           },
+                           pairingEvery: 0)
+    for _ in 0 ..< 6 {
+        await share.check()
+    }
+    #expect(said.withLock {
+        $0.last
+    } == "the device's RemotePairing port on USB is 50123")
+    #expect(said.withLock {
+        $0.count
+    } >= 3)
+}
+
 /// A port known at this address may be missed twice; the third look tells, and so does the one that finds it again.
 @Test func aPortThatStaysMissingIsToldAndItsReturnToo() async {
     let there = USBEndpoint(udid: wiredUDID, address: "fe80::5%anri1")
@@ -902,6 +942,9 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
                            pairingEvery: 0)
     for look in 1 ... 7 {
         await share.check()
+        if look == 3 {
+            #expect(share.state.trouble != .noPort)
+        }
         if look == 4 {
             #expect(share.state.connected && share.state.trouble != nil)
         }

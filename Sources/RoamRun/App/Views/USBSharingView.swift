@@ -30,6 +30,11 @@ struct USBSharingView: View {
         return (only, only)
     }
 
+    private func look() async {
+        await sharing.refresh()
+        (deviceID, autoID) = Self.choice(deviceID, auto: autoID, among: sharing.devices.map(\.id))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 12) {
@@ -137,7 +142,7 @@ struct USBSharingView: View {
             HStack {
                 Button {
                     Task {
-                        await sharing.refresh()
+                        await look()
                     }
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
@@ -178,8 +183,7 @@ struct USBSharingView: View {
         }
         .task {
             while !Task.isCancelled {
-                await sharing.refresh()
-                (deviceID, autoID) = Self.choice(deviceID, auto: autoID, among: sharing.devices.map(\.id))
+                await look()
                 try? await Task.sleep(for: .seconds(10))
             }
         }

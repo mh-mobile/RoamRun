@@ -486,7 +486,7 @@ enum USBPairingPort {
     }
 }
 
-/// Why nothing gets through a share that runs, with the device on its cable.
+/// Why a share that runs may let nothing through, with the device on its cable.
 enum ShareTrouble: String, Codable, Sendable {
     /// Its listener is lost, or this Mac no longer has the address it listens on.
     case offline
@@ -686,7 +686,7 @@ final class WiredShare: @unchecked Sendable {
             "share (`roamrun share`, or the app's USB Sharing). One Mac shares one device at a time: stop that share first.")
     }
 
-    /// Without the port every connection is refused, though the share listens.
+    /// Before the port is first found every connection is refused, though the share listens.
     static func portMissing(denied: Bool) -> String {
         "the device's RemotePairing port wasn't found on USB, so the other Mac may not reach the device now. " + (denied
             ? "macOS is blocking access to the local network: turn on every RoamRun, and your terminal "
@@ -758,6 +758,7 @@ final class WiredShare: @unchecked Sendable {
             }
             if change.reported {
                 said = nil
+                pairingLookedAt = nil
             }
             // Each 30 s, or at each check until found: a restarted device may advertise another port.
             let due = pairingMisses > 0 || pairingLookedAt.map {
@@ -774,17 +775,20 @@ final class WiredShare: @unchecked Sendable {
             news = queue.sync { () -> String? in
                 pairingLookedAt = .now
                 if let port {
+                    let back = said != nil || pairingTrouble != nil
                     pairingMisses = 0
                     pairingTrouble = nil
-                    defer { said = nil }
-                    guard port != pairingPort || said != nil else { return nil }
+                    said = nil
+                    guard port != pairingPort || back else { return nil }
                     pairingPort = port
                     return "the device's RemotePairing port on USB is \(port)"
                 }
-                // A look or two may miss a port known at this address; macOS's denial counts at once.
+                // A look or two may miss a port known at this address, and more while a pairing session shows that
+                // it works; macOS's denial counts at once.
                 pairingMisses += 1
                 let denied = LocalNetwork.denied
-                pairingTrouble = denied ? .denied : pairingMisses >= Self.tolerated ? .noPort : nil
+                pairingTrouble = denied ? .denied : pairingMisses >= Self.tolerated && pairingSessions == 0
+                    ? .noPort : nil
                 guard pairingTrouble != nil, pairingTrouble != said, !stopped else { return nil }
                 said = pairingTrouble
                 return Self.portMissing(denied: denied)

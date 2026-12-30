@@ -41,7 +41,7 @@ What each command does, more exactly:
   may use it. It listens on TCP port 42177 of this Mac's Tailscale IPv4 address and takes
   connections from that Mac only (by its address and, through `tailscale whois`, by which machine
   has it), for that device only, and only to the device's RemotePairing port and its tunnels; it
-  prints the connections it refuses. Asked by that Mac, it also says which device it shares (its
+  prints the connections it refuses for where they come from, or for a port of 49152 or above. Asked by that Mac, it also says which device it shares (its
   UDID) and its RemotePairing port. If Tailscale restarts, it binds its port again every 5
   seconds. It looks for the device every 5 seconds:
   while a look doesn't find it, nothing new is taken, and the connections it carries end when the
