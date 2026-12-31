@@ -81,6 +81,13 @@ enum Proc {
                       timedOut: box.timedOut)
     }
 
+    /// A closed terminal isn't to end this process (`nohup`, or `up -d`): a handler for HUP would undo that.
+    static var ignoresHangup: Bool {
+        var now = sigaction()
+        sigaction(SIGHUP, nil, &now)
+        return unsafeBitCast(now.__sigaction_u.__sa_handler, to: Int.self) == unsafeBitCast(SIG_IGN, to: Int.self)
+    }
+
     /// A long-running helper that can't outlive RoamRun: a tiny `sh` watchdog
     /// runs it and kills it once RoamRun is gone — even after a crash or
     /// SIGKILL. Otherwise a leftover `dns-sd -P` keeps advertising the iPhone

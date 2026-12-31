@@ -25,6 +25,14 @@ fn c(text: &str) -> Result<CString, String> {
     CString::new(text).map_err(|_| "a NUL in the text".to_string())
 }
 
+/// A closed terminal isn't to end this process (`nohup`): a handler for SIGHUP would undo that.
+#[cfg(unix)]
+pub fn ignores_hangup() -> bool {
+    let mut now = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+    // Asks only: nothing is set.
+    unsafe { libc::sigaction(libc::SIGHUP, std::ptr::null(), now.as_mut_ptr()) == 0 && now.assume_init().sa_sigaction == libc::SIG_IGN }
+}
+
 impl Device {
     /// A device that is none: every call answers that nothing answered. For tests that need one in place.
     #[doc(hidden)]

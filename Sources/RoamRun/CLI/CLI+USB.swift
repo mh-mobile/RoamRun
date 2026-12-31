@@ -114,7 +114,7 @@ extension CLI {
                                        })
                 try await share.start()
                 var sources: [AnyObject] = [share]
-                for sig in [SIGINT, SIGTERM, SIGHUP] {
+                for sig in Proc.ignoresHangup ? [SIGINT, SIGTERM] : [SIGINT, SIGTERM, SIGHUP] {
                     signal(sig, SIG_IGN)
                     let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
                     source.setEventHandler {

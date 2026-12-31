@@ -621,7 +621,10 @@ fn stops() -> Result<watch::Receiver<bool>, String> {
         use tokio::signal::unix::{signal, SignalKind};
         on!(signal(SignalKind::interrupt()));
         on!(signal(SignalKind::terminate()));
-        on!(signal(SignalKind::hangup()));
+        // `nohup` keeps a closed terminal out: listening would undo that.
+        if !roamrun_device::safe::ignores_hangup() {
+            on!(signal(SignalKind::hangup()));
+        }
     }
     #[cfg(windows)]
     {
@@ -850,6 +853,34 @@ async fn device_seen(announcement: &announce::Announcement, seen: &Seen, lan: Ip
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `nohup_keeps_a_closed_terminal_out` starts, with nohup and without. Alone it does nothing.
+    #[cfg(unix)]
+    #[test]
+    fn hung_up_on() {
+        if std::env::var_os("HUNG_UP_ON").is_none() { return }
+        let nohup = roamrun_device::safe::ignores_hangup();
+        at_stop().unwrap().then(|| {});
+        if nohup { return assert!(roamrun_device::safe::ignores_hangup()) }
+        assert!(std::process::Command::new("kill").args(["-HUP", &std::process::id().to_string()]).status().unwrap().success());
+        std::thread::sleep(std::time::Duration::from_secs(20)); // it ends before this does
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nohup_keeps_a_closed_terminal_out() {
+        let hung_up_on = |mut with: std::process::Command| {
+            with.args(["--exact", "tests::hung_up_on"]).env("HUNG_UP_ON", "1").stdin(std::process::Stdio::null()).output().unwrap().status.code()
+        };
+        let me = std::env::current_exe().unwrap();
+        let mut nohup = std::process::Command::new("nohup");
+        nohup.arg(&me);
+        assert_eq!(hung_up_on(nohup), Some(0));
+        // Tests run under nohup themselves have nothing to compare with.
+        if !roamrun_device::safe::ignores_hangup() {
+            assert_eq!(hung_up_on(std::process::Command::new(&me)), Some(130));
+        }
+    }
 
     #[test]
     fn an_empty_relay_is_none() {

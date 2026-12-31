@@ -1187,6 +1187,7 @@ dependencies = [
  "async_zip",
  "futures-lite",
  "idevice",
+ "libc",
  "ns-keyed-archive",
  "plist",
  "socket2",

@@ -372,7 +372,7 @@ extension CLI {
         // Ctrl-C must tear down dns-sd / log children, or the fake Bonjour
         // record outlives us.
         var sources: [AnyObject] = []
-        for sig in detachedChild ? [SIGINT, SIGTERM] : [SIGINT, SIGTERM, SIGHUP] {
+        for sig in Proc.ignoresHangup ? [SIGINT, SIGTERM] : [SIGINT, SIGTERM, SIGHUP] {
             signal(sig, SIG_IGN)
             let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
             src.setEventHandler {
