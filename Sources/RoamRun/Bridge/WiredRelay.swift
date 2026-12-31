@@ -514,7 +514,7 @@ enum ShareTrouble: String, Codable, Sendable {
 
 /// A single USB device, reachable only from one selected Tailscale peer.
 final class WiredShare: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "roamrun.usb-share")
+    let queue = DispatchQueue(label: "roamrun.usb-share") // internal for tests
     private let localIP: String
     private let allowedIP: String
     private let allowedID: String
@@ -527,6 +527,7 @@ final class WiredShare: @unchecked Sendable {
     private var listening = false
     private var timer: DispatchSourceTimer?
     private var sessions: [UUID: WiredSession] = [:]
+    private var asking = 0 // connections waiting for `owner`'s answer
     private var pairingPort: UInt16?
     private var pairingLookedAt: Date?
     /// Looks in a row without the port. None found yet, or the device gone or moved, counts as `tolerated` of them.
@@ -547,10 +548,11 @@ final class WiredShare: @unchecked Sendable {
     private let hasAddress: @Sendable (String) -> Bool
     private let onTrouble: @Sendable (ShareTrouble?) -> Void
     private let pairingEvery: TimeInterval
+    private let limit: Int
 
     /// `allowedID`: the allowed Mac's Tailscale StableID, which `owner` (whois) must name for
     /// each connection's address. `onEvent`: refusals and listener changes, for the CLI.
-    /// `onTrouble`: each change of what keeps it from working, for the app.
+    /// `onTrouble`: each change of what keeps it from working, for the app. `limit`: of connections at once.
     init(localIP: String, allowedIP: String, allowedID: String, endpoint: USBEndpoint,
          discover: @escaping @Sendable () -> USBEndpoint?,
          findPairingPort: @escaping @Sendable (USBEndpoint) -> UInt16? = {
@@ -567,7 +569,7 @@ final class WiredShare: @unchecked Sendable {
              }
          },
          onTrouble: @escaping @Sendable (ShareTrouble?) -> Void = { _ in },
-         pairingEvery: TimeInterval = 30)
+         pairingEvery: TimeInterval = 30, limit: Int = 256)
     {
         self.localIP = localIP
         self.allowedIP = allowedIP
@@ -582,6 +584,7 @@ final class WiredShare: @unchecked Sendable {
         self.hasAddress = hasAddress
         self.onTrouble = onTrouble
         self.pairingEvery = pairingEvery
+        self.limit = limit
     }
 
     static func isTailnetIPv4(_ address: String) -> Bool {
@@ -836,7 +839,15 @@ final class WiredShare: @unchecked Sendable {
         }
     }
 
-    private func accept(_ connection: NWConnection) {
+    /// On the queue: where a connection goes at this moment; nil when none is taken.
+    private var destination: USBEndpoint? {
+        guard !stopped, Date().timeIntervalSince(checkedAt) < 20, let endpoint = presence.accepting,
+              WiredRequest.identity(endpoint.udid) == WiredRequest.identity(udid) else { return nil }
+        return endpoint
+    }
+
+    /// On the queue (internal for tests).
+    func accept(_ connection: NWConnection) {
         let from: String? = if case .hostPort(let host, _) = connection.endpoint, case .ipv4(let ip) = host {
             IPv4Address(ip.rawValue).map {
                 "\($0)"
@@ -844,9 +855,7 @@ final class WiredShare: @unchecked Sendable {
         } else {
             nil
         }
-        guard !stopped, sessions.count < 256, Date().timeIntervalSince(checkedAt) < 20,
-              let endpoint = presence.accepting, WiredRequest.identity(endpoint.udid) == WiredRequest.identity(udid)
-        else { connection.cancel()
+        guard sessions.count + asking < limit, destination != nil else { connection.cancel()
             return
         }
         // Not the allowed address: refused here, without asking Tailscale.
@@ -856,12 +865,15 @@ final class WiredShare: @unchecked Sendable {
             return
         }
         let owner = owner, allowedIP = allowedIP, allowedID = allowedID
+        asking += 1
         Task {
             let admission = await Blocking.run {
                 WiredRule.admit(from: from, allowedIP: allowedIP, allowedID: allowedID, owner: owner)
             }
             self.queue.async {
-                guard case .admitted = admission, !self.stopped else {
+                self.asking -= 1
+                // Looked up only now: the device may have gone, or come back elsewhere, while Tailscale was asked.
+                guard case .admitted = admission, let endpoint = self.destination else {
                     connection.cancel()
                     if case .refused(let why) = admission {
                         self.report("refused a connection: \(why)")

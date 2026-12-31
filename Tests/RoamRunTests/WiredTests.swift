@@ -143,10 +143,30 @@ private func usbTestEndpoint(in band: ClosedRange<UInt16>) -> NWEndpoint {
     .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: freeBase(in: band, count: 1))!)
 }
 
+/// Starts `listener`: its port, or 0 if it didn't come up.
+private func started(_ listener: NWListener, on queue: DispatchQueue) async -> UInt16 {
+    await withCheckedContinuation { (continuation: CheckedContinuation<UInt16, Never>) in
+        let once = OnceBox()
+        listener.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                once.run {
+                    continuation.resume(returning: listener.port?.rawValue ?? 0)
+                }
+            case .failed, .waiting, .cancelled:
+                once.run {
+                    continuation.resume(returning: 0)
+                }
+            default: break
+            }
+        }
+        listener.start(queue: queue)
+    }
+}
+
 extension TimingSensitive {
-    /// The share's own session, over sockets on this Mac. The session is made here for whoever
-    /// connects: WiredShare's admission, which lets in the allowed Mac alone and only on a
-    /// Tailscale address, isn't run (it is tested on its own).
+    /// The share's own session, over sockets on this Mac. In all but the two tests of a whole share the
+    /// session is made here for whoever connects, without WiredShare's admission (tested on its own).
     @Suite(.serialized) struct USBShareOnLocalhost {
         /// A listener on 127.0.0.1 handing each connection to a session for `udid`, whose device
         /// is at `device`; the port, and how many ended. `route`: the share's rule, by default
@@ -191,24 +211,102 @@ extension TimingSensitive {
                 }
                 session.start()
             }
-            let port = await withCheckedContinuation { (continuation: CheckedContinuation<UInt16, Never>) in
-                let once = OnceBox()
-                listener.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready:
-                        once.run {
-                            continuation.resume(returning: listener.port?.rawValue ?? 0)
-                        }
-                    case .failed, .waiting, .cancelled:
-                        once.run {
-                            continuation.resume(returning: 0)
-                        }
-                    default: break
-                    }
-                }
-                listener.start(queue: queue)
-            }
+            let port = await started(listener, on: queue)
             return (listener, try #require(port == 0 ? nil : port), ended)
+        }
+
+        /// A WiredShare that takes what connects to a port on 127.0.0.1 as from the allowed Mac. Its device is at
+        /// `device`, looked for once here; whois answers once `answer` is signalled, and `asked` counts its questions.
+        private func wholeShare(
+            device: OSAllocatedUnfairLock<USBEndpoint?>, pairingPort: UInt16, asked: Counter, answer: DispatchSemaphore,
+            limit: Int = 256
+        ) async throws -> (share: WiredShare, listener: NWListener, port: UInt16) {
+            let look: @Sendable () -> USBEndpoint? = {
+                device.withLock {
+                    $0
+                }
+            }
+            let share = WiredShare(localIP: "100.64.0.1", allowedIP: "127.0.0.1", allowedID: "nMac",
+                                   endpoint: try #require(look()), discover: look,
+                                   findPairingPort: { _ in
+                                       pairingPort
+                                   },
+                                   owner: { _ in
+                                       asked.bump()
+                                       answer.wait()
+                                       return "nMac"
+                                   },
+                                   hasAddress: { _ in
+                                       true
+                                   }, limit: limit)
+            await share.check()
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = usbTestEndpoint(in: 12000 ... 17999)
+            let listener = try NWListener(using: parameters)
+            listener.newConnectionHandler = { connection in
+                share.accept(connection)
+            }
+            let port = await started(listener, on: share.queue)
+            return (share, listener, try #require(port == 0 ? nil : port))
+        }
+
+        /// While Tailscale is asked who connects, the device may move, or go: the connection goes where it is
+        /// once the answer is there, or nowhere.
+        @Test func aConnectionGoesWhereTheDeviceIsOnceItIsAdmitted() async throws {
+            let echo = try await EchoListener.start()
+            defer { echo.listener.cancel() }
+            let peer = WiredPeer(host: "127.0.0.1")
+            let here = USBEndpoint(udid: wiredUDID, address: "127.0.0.1")
+            let nowhere = USBEndpoint(udid: wiredUDID, address: "127.0.0.2") // nothing listens there
+            for (from, to) in [(here, nil), (nowhere, here)] {
+                let device = OSAllocatedUnfairLock<USBEndpoint?>(initialState: from)
+                let asked = Counter(), answer = DispatchSemaphore(value: 0)
+                let (share, listener, port) = try await wholeShare(
+                    device: device, pairingPort: echo.port, asked: asked, answer: answer
+                )
+                defer { listener.cancel() }
+                async let reached = peer.check(udid: wiredUDID, port: echo.port, sharePort: port)
+                #expect(try await eventually {
+                    asked.value == 1
+                })
+                device.withLock {
+                    $0 = to
+                }
+                await share.check()
+                answer.signal()
+                #expect(await reached == (to != nil))
+                share.stop()
+            }
+        }
+
+        /// A connection counts toward the limit from before Tailscale is asked until it has ended.
+        @Test func connectionsStillBeingCheckedCountTowardTheLimit() async throws {
+            let echo = try await EchoListener.start()
+            defer { echo.listener.cancel() }
+            let peer = WiredPeer(host: "127.0.0.1"), asked = Counter(), answer = DispatchSemaphore(value: 0)
+            let here = USBEndpoint(udid: wiredUDID, address: "127.0.0.1")
+            let (share, listener, port) = try await wholeShare(
+                device: .init(initialState: here), pairingPort: echo.port, asked: asked, answer: answer, limit: 1
+            )
+            defer { listener.cancel() }
+            async let first = peer.check(udid: wiredUDID, port: echo.port, sharePort: port)
+            #expect(try await eventually {
+                asked.value == 1
+            })
+            #expect(await peer.check(udid: wiredUDID, port: echo.port, sharePort: port) == false)
+            #expect(asked.value == 1) // turned away unasked
+            answer.signal()
+            #expect(await first)
+            var again = false
+            for _ in 0 ..< 50 where !again { // the first one's end may take a moment to arrive
+                answer.signal()
+                again = await peer.check(udid: wiredUDID, port: echo.port, sharePort: port)
+                if !again {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            #expect(again)
+            share.stop()
         }
 
         @Test func theSessionAnswersTheQueryWithItsDeviceAndEnds() async throws {
@@ -354,23 +452,7 @@ private struct EchoListener {
             }
             echo()
         }
-        let port = await withCheckedContinuation { (continuation: CheckedContinuation<UInt16, Never>) in
-            let once = OnceBox()
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    once.run {
-                        continuation.resume(returning: listener.port?.rawValue ?? 0)
-                    }
-                case .failed, .waiting, .cancelled:
-                    once.run {
-                        continuation.resume(returning: 0)
-                    }
-                default: break
-                }
-            }
-            listener.start(queue: queue)
-        }
+        let port = await started(listener, on: queue)
         // 49152 and up: what a request may name.
         return .init(listener: listener, port: try #require(port >= 49152 ? port : nil), accepted: accepted,
                      heard: heard, ended: ended)
