@@ -354,9 +354,14 @@ final class ProxyBridge: ObservableObject {
                 )
                 return
             }
-            // Said here too, not only in the log: Start is then what finds a port that moved.
+            // Said here too, not only in the log: what finds a port that moved.
             var waits = ""
-            if memory.onCellular {
+            if !searchesPort {
+                // A running `roamrun up` keeps the port it began with.
+                waits = ". A bridge doesn't search for a Manual IP device's port: if the device restarted, use" +
+                    " Technical details › Find RemotePairing Port in the app (then `roamrun down` and `up` again," +
+                    " for a bridge in Terminal)"
+            } else if memory.onCellular {
                 waits = "; last seen on cellular, its port isn't searched for until it is back on Wi‑Fi" +
                     " (Start in the app, or `roamrun up` again, scans now)"
             } else if let until = memory.scansPaused(now: env.now()) {
@@ -1164,6 +1169,11 @@ final class ProxyBridge: ObservableObject {
         )
     }
 
+    /// Whether a start looks for a port that moved: only where Tailscale can say the device is up.
+    private var searchesPort: Bool {
+        profile.providerID == MeshProvider.tailscale.rawValue
+    }
+
     /// The device answers nowhere we know: it may have a new Tailscale address
     /// (re-registered) or RemotePairing port (restarted). Returns the profile
     /// with whatever was learned (over USB only `usbPort` is), and whether the device answers there.
@@ -1212,10 +1222,10 @@ final class ProxyBridge: ObservableObject {
         // offline — and not again soon after a scan found nothing (e.g. it's on cellular).
         let ip = candidate ?? p.providerIP
         let endpoint = "\(ip):\(p.remotePairingPort)"
-        if memory.onCellular {
+        if searchesPort, memory.onCellular {
             log("last seen on cellular — not scanning for its port until it is back on Wi‑Fi")
         }
-        guard p.providerID == MeshProvider.tailscale.rawValue, !memory.onCellular,
+        guard searchesPort, !memory.onCellular,
               !memory.scansPaused(of: endpoint, now: env.now()),
               await pingDevice(ip) == .pong else { return (p, false) }
         // Awaited twice above: a Stop or a restart meanwhile owns the state now.

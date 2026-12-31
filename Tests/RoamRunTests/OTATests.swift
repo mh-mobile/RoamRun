@@ -436,6 +436,10 @@ extension TimingSensitive {
     #expect(AppCoordinator.remedy(for: ["/docs"], on: 41443).hasSuffix("otaPort -int 41444"))
     #expect(AppCoordinator.remedy(for: ["/docs"], on: 41444).hasSuffix("otaPort -int 41445"))
     #expect(AppCoordinator.remedy(for: ["/docs"], on: 41445).hasSuffix("otaPort -int 41446"))
+    // Never one the setting ignores: Funnel's, or past the last.
+    for (port, next) in [(8442, 8444), (9999, 10001), (65535, 41443)] {
+        #expect(AppCoordinator.move(from: port).hasSuffix("otaPort -int \(next)"))
+    }
 }
 
 @Test func onlyTheMountUnderTheNameThisNodeAnswersToNowIsOurs() {

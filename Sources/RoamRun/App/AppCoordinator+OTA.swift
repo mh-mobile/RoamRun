@@ -550,10 +550,13 @@ extension AppCoordinator {
             "there within half a minute; or give RoamRun another port: \(move)"
     }
 
-    /// The command that gives RoamRun's page another port than `port`: the next one up, so that a second
-    /// port taken too leads on, not back.
+    /// The command that gives RoamRun's page another port than `port`: the next one up that `otaPort` takes,
+    /// so that a second port taken too leads on, not back.
     nonisolated static func move(from port: Int) -> String {
-        "defaults write \(AppID.bundle) otaPort -int \(port + 1)"
+        let next = (port + 1 ... port + 2).first {
+            otaPort($0) == $0
+        } ?? otaPort(0)
+        return "defaults write \(AppID.bundle) otaPort -int \(next)"
     }
 
     /// Whatever `tailscale` said, the entry isn't there. Something that took the port
