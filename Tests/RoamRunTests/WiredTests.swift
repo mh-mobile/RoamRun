@@ -102,20 +102,38 @@ private let wiredUDID = "00008150-0000000000000001"
     } == 3) // a stranger's address costs no question to Tailscale
 }
 
-/// `--via` and `--allow` take a Tailscale name or IPv4 that names one machine with an IPv4.
-@Test func aTailnetPeerIsOneMachineByNameOrAddress() {
-    var studio = MeshDevice(id: "nStudio", name: "mac-studio", os: "macOS", ips: ["100.64.0.2", "fd7a::2"],
-                            online: true)
-    studio.dnsName = "mac-studio.example.ts.net"
-    let book = MeshDevice(id: "nBook", name: "macbook", os: "macOS", ips: ["100.64.0.3"], online: true)
-    let twin = MeshDevice(id: "nTwin", name: "MacBook", os: "macOS", ips: ["100.64.0.4"], online: true)
-    #expect(CLI.tailnetPeer("mac-studio", in: [studio, book])?.id == "nStudio")
-    #expect(CLI.tailnetPeer("Mac-Studio.example.ts.net", in: [studio, book])?.id == "nStudio")
-    #expect(CLI.tailnetPeer("100.64.0.3", in: [studio, book])?.id == "nBook")
-    #expect(CLI.tailnetPeer("macbook", in: [studio, book, twin]) == nil) // two by that name
-    #expect(CLI.tailnetPeer("nowhere", in: [studio, book]) == nil)
-    let v6only = MeshDevice(id: "nV6", name: "v6", os: "macOS", ips: ["fd7a::9"], online: true)
-    #expect(CLI.tailnetPeer("v6", in: [v6only]) == nil)
+/// `--via` and `--allow` take an address, or a name as the other commands do: the short one is
+/// this tailnet's, and a machine shared in from another needs its whole name.
+@Test func theOtherMacIsNamedByNameOrAddress() {
+    func machine(_ id: String, _ dnsName: String, _ ips: [String], os: String = "macOS") -> MeshDevice {
+        MeshDevice(id: id, name: dnsName.split(separator: ".").first.map(String.init) ?? "unnamed", os: os,
+                   ips: ips, online: true, dnsName: dnsName)
+    }
+    let mesh = TailscaleClient.Mesh(ownIPs: ["100.64.0.1"], suffix: "mine.ts.net", peers: [
+        machine("nBook", "macbook.mine.ts.net", ["100.64.0.3"]),
+        machine("nTwin", "macbook.other.ts.net", ["100.64.0.4"]),
+        machine("nStudio", "studio.other.ts.net", ["100.64.0.2", "fd7a::2"]),
+        machine("nNoName", "", ["100.64.0.5"], os: ""),
+        machine("nV6", "v6.mine.ts.net", ["fd7a::9"]),
+        machine("nPhone", "phone.mine.ts.net", ["100.64.0.6"], os: "iOS"),
+        machine("nOne", "twice.mine.ts.net", ["100.64.0.7"]),
+        machine("nTwo", "twice.mine.ts.net", ["100.64.0.8"])
+    ], ownID: "nOwn", ownDNSName: "home.mine.ts.net.")
+    /// The Mac's id, or the error.
+    func named(_ wanted: String) -> String {
+        do { return try CLI.tailnetMac(wanted, in: mesh).id } catch { return error.localizedDescription }
+    }
+    #expect(named("macbook") == "nBook" && named("MacBook.mine.ts.net.") == "nBook")
+    #expect(named("macbook.other.ts.net") == "nTwin" && named("studio.other.ts.net") == "nStudio")
+    #expect(named("studio").hasPrefix("nothing named studio")) // the only one, and not this tailnet's
+    #expect(named("100.64.0.2") == "nStudio" && named("fd7a::2") == "nStudio" && named("100.64.0.5") == "nNoName")
+    for unknown in ["unnamed", "nowhere", "", "100.64.0.99"] {
+        #expect(named(unknown).hasPrefix("nothing named"))
+    }
+    #expect(named("twice").contains("more than one machine"))
+    #expect(named("home").contains("is this Mac") && named("100.64.0.1").contains("is this Mac"))
+    #expect(named("phone").contains("is not a Mac (Tailscale says iOS)") && named("100.64.0.6").contains("not a Mac"))
+    #expect(named("v6").contains("no Tailscale IPv4") && named("fd7a::9").contains("no Tailscale IPv4"))
 }
 
 /// Where these tests listen: a port from `band`, not whichever macOS hands out. One that was lately

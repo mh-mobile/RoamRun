@@ -464,8 +464,13 @@ struct TailscaleClient {
                 logins[id] = login
             }
         }
+        // An older Tailscale doesn't say the suffix: this Mac's own name has it.
+        var suffix = undotted((root["CurrentTailnet"] as? [String: Any])?["MagicDNSSuffix"] as? String ?? "")
+        if suffix.isEmpty {
+            suffix = undotted(own?["DNSName"] as? String ?? "").split(separator: ".").dropFirst().joined(separator: ".")
+        }
         return Mesh(ownIPs: (own?["TailscaleIPs"] as? [String]) ?? [], userID: own?["UserID"] as? Int,
-                    suffix: ((root["CurrentTailnet"] as? [String: Any])?["MagicDNSSuffix"] as? String) ?? "",
+                    suffix: suffix,
                     logins: logins, peers: peers, ownID: own?["ID"] as? String ?? "",
                     ownDNSName: own?["DNSName"] as? String ?? "")
     }

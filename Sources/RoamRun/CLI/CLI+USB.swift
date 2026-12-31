@@ -2,16 +2,36 @@ import Foundation
 import Network
 
 extension CLI {
-    /// The one peer on this tailnet with that Tailscale name or IPv4 address, if it has an IPv4.
-    nonisolated static func tailnetPeer(_ wanted: String, in peers: [MeshDevice]) -> MeshDevice? {
-        let found = peers.filter {
-            $0.name.caseInsensitiveCompare(wanted) == .orderedSame
-                || $0.dnsName.caseInsensitiveCompare(wanted) == .orderedSame || $0.ips.contains(wanted)
+    /// The other Mac that `--allow` or `--via` names, by its Tailscale address or as `TailscaleClient.peer`
+    /// reads names; throws what to tell the person instead.
+    nonisolated static func tailnetMac(_ wanted: String, in mesh: TailscaleClient.Mesh) throws -> MeshDevice {
+        var all = mesh // with this Mac, to say so when it is the one named
+        all.peers.append(MeshDevice(id: mesh.ownID, name: "", os: "macOS", ips: mesh.ownIPs, online: true,
+                                    dnsName: mesh.ownDNSName.trimmingCharacters(in: ["."])))
+        let byAddress = all.peers.first {
+            $0.ips.contains(wanted)
         }
-        guard found.count == 1, let peer = found.first, peer.ipv4.map(WiredShare.isTailnetIPv4) == true else {
-            return nil
+        let named = byAddress.map(TailscaleClient.NamedPeer.one) ?? TailscaleClient.peer(named: wanted, in: all)
+        let mac: MeshDevice
+        switch named {
+        case .one(let found): mac = found
+        case .none: throw RelayError.bindFailed(
+                "nothing named \(wanted) on this Mac's tailnet. Use the other Mac's Tailscale name (one of another tailnet: its whole name) or its Tailscale IPv4 address."
+            )
+        case .several(let names): throw RelayError.bindFailed(
+                "\(wanted) names more than one machine (\(names.joined(separator: ", "))). Use the Mac's Tailscale IPv4 address."
+            )
         }
-        return peer
+        if mac == all.peers.last {
+            throw RelayError.bindFailed("\(wanted) is this Mac. Name the other one.")
+        }
+        guard mac.isMac || mac.os.isEmpty else {
+            throw RelayError.bindFailed("\(wanted) is not a Mac (Tailscale says \(mac.os)).")
+        }
+        guard mac.ipv4.map(WiredShare.isTailnetIPv4) == true else {
+            throw RelayError.bindFailed("\(wanted) has no Tailscale IPv4 address, which USB sharing needs.")
+        }
+        return mac
     }
 
     /// `--via`'s Mac: a Tailscale IPv4 address as given, a name looked up on Tailscale.
@@ -22,18 +42,19 @@ extension CLI {
         guard IPv4Address(wanted) == nil, IPv6Address(wanted) == nil else {
             fail("--via takes the USB Mac's Tailscale IPv4 address (100.64.0.0/10) or Tailscale name")
         }
-        let peers: [MeshDevice]
+        let mesh: TailscaleClient.Mesh
         do {
-            peers = try TailscaleClient.fromSettings().listDevices()
+            mesh = try TailscaleClient.fromSettings().mesh()
         } catch {
             stop(
                 "--via \(wanted): Tailscale couldn't list its machines (\(error.localizedDescription)). Use the Mac's Tailscale IPv4 address."
             )
         }
-        guard let ip = tailnetPeer(wanted, in: peers)?.ipv4 else {
-            stop("No unique Tailscale peer named \(wanted). Use its Tailscale IPv4 address.")
+        do {
+            return WiredPeer(host: try tailnetMac(wanted, in: mesh).ipv4!)
+        } catch {
+            stop("--via: \(error.localizedDescription)")
         }
-        return WiredPeer(host: ip)
     }
 
     /// The app's window, sidebar and device page show it, and stop it by its PID.
@@ -71,17 +92,16 @@ extension CLI {
                         guard let own = try client.selfIPv4() else {
                             throw RelayError.bindFailed("This Mac has no Tailscale IPv4 address.")
                         }
-                        guard let peer = tailnetPeer(allowed, in: try client.listDevices()) else {
-                            throw RelayError
-                                .bindFailed(
-                                    "No unique Tailscale peer named \(allowed). Use its Tailscale IPv4 address."
-                                )
+                        let mesh = try client.mesh()
+                        do {
+                            return (own, try tailnetMac(allowed, in: mesh))
+                        } catch {
+                            throw RelayError.bindFailed("--allow: \(error.localizedDescription)")
                         }
-                        return (own, peer)
                     }
                 }
                 let (own, peer) = try resolved.get()
-                guard let allowedIP = peer.ipv4 else { stop("\(allowed) has no Tailscale IPv4 address.") }
+                let allowedIP = peer.ipv4!
                 let seen = await Blocking.run {
                     USBDevice.discover()
                 }
@@ -129,7 +149,7 @@ extension CLI {
                 keepAlive = sources
                 print("Sharing USB device \(udid) at \(endpoint.address)")
                 print(
-                    "Listening on \(own):\(WiredPeer.port); allowing only \(peer.name) (\(allowedIP)). Ctrl-C to stop."
+                    "Listening on \(own):\(WiredPeer.port); allowing only \(peer.dnsName.isEmpty ? peer.name : peer.dnsName) (\(allowedIP)). Ctrl-C to stop."
                 )
                 print("On the Xcode Mac: roamrun up <saved-device-name> --via \(own) -v")
                 await share.check() // after those lines: what it finds wrong is said last

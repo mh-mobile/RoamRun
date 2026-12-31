@@ -52,7 +52,8 @@ What each command does, more exactly:
   [usb.md](usb.md) says what it lets through.
 - `up <name> --via <Mac>` bridges through that share instead of the device's own VPN.
   `<Mac>` is the Tailscale name or IPv4 address of the Mac running `share`; a name is looked up on
-  Tailscale, and `up` exits 1 when no one machine has it. A saved device without a UDID
+  Tailscale, and `up` exits 1 when no Mac has it. Here and in `--allow`, a short name is one of this
+  tailnet's. A saved device without a UDID
   takes the shared device's, kept once this Mac's pairing names the same device; no tunnel is
   relayed before that. When the pairing names another one twice, between 20 seconds and 5 minutes
   apart, the USB Mac shares another device than the saved one: `up` says so and exits 1, and no

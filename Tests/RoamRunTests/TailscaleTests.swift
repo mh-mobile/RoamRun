@@ -65,6 +65,15 @@ import Testing
         return
     }
     #expect(mesh.ownIPs == ["100.64.0.1", "fd7a::1"] && mesh.userID == 7 && mesh.suffix == "tail1.ts.net")
+    // Not said, said empty, or with its last dot: the same suffix.
+    for said in [
+        "",
+        #""CurrentTailnet":{"MagicDNSSuffix":""},"#,
+        #""CurrentTailnet":{"MagicDNSSuffix":"tail1.ts.net."},"#
+    ] {
+        let other = json.replacingOccurrences(of: #""CurrentTailnet":{"MagicDNSSuffix":"tail1.ts.net"},"#, with: said)
+        #expect(other != json && TailscaleClient.mesh(fromStatusJSON: other)?.suffix == "tail1.ts.net")
+    }
     func named(_ name: String) -> TailscaleClient.NamedPeer {
         TailscaleClient.peer(named: name, in: mesh)
     }
