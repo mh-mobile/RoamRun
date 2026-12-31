@@ -205,9 +205,9 @@ whether a path is direct; the input wasn't tried.
 
 With a policy that allows everything, the runner reaches every machine on your tailnet while the
 job runs. To let it reach only what it needs, write grants for `tag:ci`. For a relay, that is its
-one port. For roamrunctl on the runner, it is the device on TCP: the pairing port, one of
-49152–49167, and the tunnel port, which the device names anew for each connection, with no range
-known, so in effect any TCP port. Such a policy wasn't tried.
+one port. For roamrunctl on the runner, it is the device on TCP: the pairing port (the one saved
+with the device, or one of 49152–49167), and the tunnel port, which the device names anew for each
+connection, with no range known, so in effect any TCP port. Such a policy wasn't tried.
 
 ### The workflow
 

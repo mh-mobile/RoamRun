@@ -156,7 +156,8 @@ the using machine and the device, not through the key's machine.
 - Re-pairing a device under the same host identity replaces the earlier pairing on the device.
   An old record then fails to connect; remove it with `roamrunctl devices remove <name>`.
   Also remove the machine's pairing entry in the device's Developer Mode list when withdrawing it.
-- Connections try the saved port first, then the rest of 49152–49167. A device restarted twice,
+- `pair control --to` saves the port the device announces on the Wi-Fi, or 49152 if it sees none.
+  Connections try the saved port first, then the rest of 49152–49167. A device restarted twice,
   and taken off the network and back, announced 49152 each time; if a device cannot be
   reached on any of them, pair again.
 - A Mac with RoamRun can create a key for import:

@@ -337,7 +337,12 @@ pub fn here(to: &str, name: Option<String>, sealed: bool) -> Result<String, Stri
     let key = made["pairing"].as_str().ok_or("the pairing came without its key")?;
     // Tried before it is kept, over the tailnet as it will be used.
     say("The device paired. Trying it over the tailnet before it is kept: leave this running.");
-    match device::keep(&name, device.ip, 49152, key, passphrase.as_deref()) {
+    // Most devices listen on 49152, not all: the port is the one it announces here, where that is seen.
+    let port = crate::announce::find_device(local, lan, &[], Duration::from_secs(5)).map_or_else(|| {
+        say("The device's own announcement wasn't seen on this network: trying port 49152, where most devices listen.");
+        49152
+    }, |(_, port, _)| port);
+    match device::keep(&name, device.ip, port, key, passphrase.as_deref()) {
         Ok(kept) => Ok(format!("Paired with {} as “{shown}”, and it connects. {kept}\nTo withdraw it: `roamrunctl devices remove {name}`, and remove “{shown}” on the device, in that list.", device.dns)),
         Err(why) => Err(format!("paired, but not kept here ({why}): remove “{shown}” on the device, in that list, and run this again (this machine is {me})")),
     }
