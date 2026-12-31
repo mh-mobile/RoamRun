@@ -428,14 +428,14 @@ final class AppCoordinator: ObservableObject {
     var strays = StrayWork()
     var publishWork = PublishWork()
 
-    /// Stops a bridge run by `roamrun up` (its SIGTERM handler cleans up).
-    func stopExternalBridge(_ id: UUID) {
+    /// Stops a bridge run by `roamrun up` (its SIGTERM handler cleans up). `only`: that one, not another started since.
+    func stopExternalBridge(_ id: UUID, _ only: StatusFile.Entry? = nil) {
         // An explicit stop: the app must not pick the device back up on its
         // next retry once the CLI lets go.
         wasActiveIDs.remove(id)
         bridges[id]?.stop()
         // The status file, not the 2s-polled copy: a bridge started a moment ago counts too.
-        guard let e = StatusFile.read()[id] ?? externalBridges[id], e.pid != getpid() else { return }
+        guard let e = only ?? StatusFile.read()[id] ?? externalBridges[id], e.pid != getpid() else { return }
         if e.cli == true {
             // The cached entry above was validated when it was polled, not now: a PID
             // that has been reused since would get the signal meant for the bridge.
@@ -1006,8 +1006,10 @@ final class AppCoordinator: ObservableObject {
         })?.name ?? peer.host
     }
 
-    /// Saves the route, then moves a running bridge to it, a Terminal one once it has stopped.
-    func setConnection(_ id: UUID, via peer: WiredPeer?) async -> String? {
+    /// Saves the route, then moves a running bridge to it, a Terminal one once it has stopped. `shown`: the bridge
+    /// Manage takes over, as the page showed it. The app's then starts even if that one has ended meanwhile, and
+    /// nothing is done if another route runs by now.
+    func setConnection(_ id: UUID, via peer: WiredPeer?, takingOver shown: StatusFile.Entry? = nil) async -> String? {
         guard Snapshot.path == nil,
               Snapshot.fakeProfiles == nil else { return "Connections are disabled in this preview." }
         guard !changingConnections.contains(id) else {
@@ -1019,22 +1021,35 @@ final class AppCoordinator: ObservableObject {
         }
         changingConnections.insert(id)
         defer { changingConnections.remove(id) }
+        // Before anything may rebuild the bridge: a new one reads as off.
+        let on = bridges[id].map {
+            $0.state != .off
+        } == true
+        refreshExternalBridges() // what the page shows is up to 2 s old, and one just started has to show its Stop
         guard let index = profiles.firstIndex(where: {
             $0.id == id
         }) else { return "This device is no longer saved." }
         // By its entry, whatever its state: one in error or standing aside has to stop too.
-        let runsElsewhere = {
-            StatusFile.read()[id].map {
-                $0.pid != getpid()
-            } == true
+        let runningElsewhere = {
+            StatusFile.read()[id].flatMap {
+                $0.pid != getpid() ? $0 : nil
+            }
         }
-        let elsewhere = runsElsewhere()
-        // Before persist(): it may rebuild the bridge, and a new one reads as off.
-        var start = bridges[id].map {
-            $0.state != .off
-        } == true
-        // Saved before anything stops: a save that fails leaves what runs running.
+        let running = runningElsewhere()
         let previous = profiles[index].wiredPeer
+        if let shown {
+            guard WiredRoute.isAsShown(shown, now: running) else {
+                return "The bridge running elsewhere has moved to another connection meanwhile, so nothing was changed."
+            }
+            // That one ended, and the app's took over by itself on this very route.
+            if let own = StatusFile.read()[id], own.pid == getpid(), own.holdsDevice, own.wiredPeer == peer,
+               peer == previous
+            {
+                return nil
+            }
+        }
+        var start = on || shown != nil
+        // Saved before anything stops: a save that fails leaves what runs running.
         profiles[index].wiredPeer = peer
         guard persist() else {
             // By id: persist() may have put another list in place.
@@ -1050,15 +1065,14 @@ final class AppCoordinator: ObservableObject {
         bridges[id]?.stop()
         install(newBridge(saved))
         var stillRuns = false
-        if elsewhere {
-            refreshExternalBridges() // one just started: the Stop controls show it during the wait
-            stopExternalBridge(id)
+        if let running {
+            stopExternalBridge(id, running)
             wasActiveIDs.insert(id) // still wanted, unless it is stopped here during the wait
             let deadline = Date().addingTimeInterval(8)
-            while runsElsewhere(), Date() < deadline {
+            while runningElsewhere()?.pid == running.pid, Date() < deadline {
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            stillRuns = runsElsewhere()
+            stillRuns = runningElsewhere() != nil // that one, or another started since
             start = wasActiveIDs.contains(id)
             if stillRuns {
                 wasActiveIDs.remove(id)
@@ -1067,7 +1081,11 @@ final class AppCoordinator: ObservableObject {
         }
         guard let updated = profile(id) else { return "This device is no longer saved." }
         guard !stillRuns else {
-            return "The connection is saved, but the bridge running elsewhere hasn't stopped yet. Start the bridge here once it has."
+            logStore.log(
+                "connection saved; a bridge still runs elsewhere, so none starts here",
+                device: id
+            )
+            return "The connection is saved, but a bridge still runs elsewhere. Start the bridge here once it has stopped."
         }
         if start {
             startBridge(updated)
@@ -1118,7 +1136,9 @@ final class AppCoordinator: ObservableObject {
 
     func stopAllBridges() {
         runningProfiles.forEach(stopBridge)
-        externalBridges.keys.forEach(stopExternalBridge)
+        externalBridges.keys.forEach {
+            stopExternalBridge($0)
+        }
     }
 
     /// iPhone, iPad, Vision Pro or Apple TV — for the icons. devicectl knows every paired

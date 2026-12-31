@@ -633,9 +633,24 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
     }
     #expect(ask(nil, saved: nil) == nil && ask(usb, saved: usb) == nil)
     #expect(ask(usb, saved: nil)
-        == "iPhone is saved as Direct to device. The Terminal bridge uses USB on MacBook.")
-    #expect(ask(nil, saved: usb)
-        == "iPhone is saved as USB on MacBook. The Terminal bridge uses Direct to device.")
+        == "iPhone is saved as Direct to device. The Terminal bridge uses USB on MacBook. "
+        + "Either way that bridge stops and RoamRun starts its own. Keep also saves that connection.")
+    #expect(ask(nil, saved: usb)?
+        .hasPrefix("iPhone is saved as USB on MacBook. The Terminal bridge uses Direct to device. ") == true)
+}
+
+/// The bridge Manage asked about can end, or another take its place, before the answer.
+@Test func manageTakesOverOnlyTheRouteItShowed() {
+    func running(_ pid: Int32, _ peer: WiredPeer?) -> StatusFile.Entry {
+        .init(pid: pid, cli: true, status: BridgeStatus.ready.title, detail: "", ready: true,
+              tunnelPorts: [], updated: .now, wiredPeer: peer)
+    }
+    let shown = running(4242, WiredPeer(host: "100.64.0.20"))
+    #expect(WiredRoute.isAsShown(shown, now: nil)) // ended: the app's starts all the same
+    #expect(WiredRoute.isAsShown(shown, now: running(4243, shown.wiredPeer))) // run anew, the same way
+    #expect(!WiredRoute.isAsShown(shown, now: running(4243, WiredPeer(host: "100.64.0.21"))))
+    #expect(!WiredRoute.isAsShown(shown, now: running(4243, nil)))
+    #expect(!WiredRoute.isAsShown(running(4242, nil), now: shown))
 }
 
 /// `up` meeting a bridge on another route names both, whether --via was typed or the route saved.

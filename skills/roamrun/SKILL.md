@@ -212,8 +212,8 @@ Status reports network `usb` (and the USB Mac as `usbVia` in `--json`), and doct
 checks the USB route: the running bridge's, or with `roamrun doctor iPhone` the saved one
 while none runs. Stop a Terminal share with Ctrl-C, either kind with **Stop Sharing** in the app
 on that Mac (docs/usb.md has the details). **Manage in RoamRun** moves a Terminal bridge into the
-app; when its route isn't the saved one, the app asks the user which to keep, so `up --via` alone
-never changes what is saved.
+app; when its route isn't the saved one, the app asks the user which to keep. `up --via` alone
+never changes the saved route.
 
 ```sh
 roamrun devices                       # saved devices + UDID + id (use the id for a name starting with "-")

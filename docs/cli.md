@@ -97,7 +97,9 @@ one exception: a bridge that is standing aside or has an error can be taken over
 Start button or by `roamrun up` (not by the app's automatic retries). A second `roamrun up` beside
 a first one does not start: it exits 0 when the first has the device ready or standing aside, and
 1 while the first is still starting or has an error. One that would go over USB beside a first one on
-another route exits 1 in each of these, and names both routes.
+another route exits 1 in each of these, and names both routes. **Manage in RoamRun** and **Save
+Connection**, on the device's page in the app, are another matter: they stop a Terminal bridge first,
+whatever its state, and then start the app's.
 
 The CLI uses the app's settings. Where you cannot reach the app's Settings window, such as over
 SSH, change them with `defaults`:

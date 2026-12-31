@@ -342,16 +342,20 @@ private struct StatusCard: View {
                         .contains(profile.id) ? "Moving bridge…" : "Manage in RoamRun")
                     {
                         if question(external) == nil {
-                            manage(via: external.wiredPeer)
+                            manage(external, via: external.wiredPeer)
                         } else {
                             asking = external
                         }
                     }
                     .disabled(coordinator.changingConnections.contains(profile.id))
+                    .help("Stops that bridge and starts RoamRun's own. A debugging session through it ends.")
                     .accessibilityIdentifier("manage-bridge-in-app")
                 }
                 if let takeoverError {
-                    Text(takeoverError).font(.callout).foregroundStyle(.red)
+                    Text(takeoverError)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if status == .error && external == nil {
                     Button("Try Again") {
@@ -365,6 +369,11 @@ private struct StatusCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(StatusSurface(color: status.color))
+        .onChange(of: bridge.status) { now in
+            if now != .off { // started here after all
+                takeoverError = nil
+            }
+        }
         .alert("Which connection should RoamRun keep?", isPresented: Binding(
             get: {
                 asking != nil
@@ -376,11 +385,11 @@ private struct StatusCard: View {
         ), presenting: asking) { running in
             // The default button leaves what is saved as it is.
             Button("Use \(WiredRoute.name(profile.wiredPeer, mac: coordinator.macName))") {
-                manage(via: profile.wiredPeer)
+                manage(running, via: profile.wiredPeer)
             }
             .keyboardShortcut(.defaultAction)
             Button("Keep \(WiredRoute.name(running.wiredPeer, mac: coordinator.macName))") {
-                manage(via: running.wiredPeer)
+                manage(running, via: running.wiredPeer)
             }
             Button("Cancel", role: .cancel) {}
         } message: { running in
@@ -393,9 +402,10 @@ private struct StatusCard: View {
                                   mac: coordinator.macName)
     }
 
-    private func manage(via peer: WiredPeer?) {
+    private func manage(_ running: StatusFile.Entry, via peer: WiredPeer?) {
+        takeoverError = nil
         Task {
-            takeoverError = await coordinator.setConnection(profile.id, via: peer)
+            takeoverError = await coordinator.setConnection(profile.id, via: peer, takingOver: running)
         }
     }
 

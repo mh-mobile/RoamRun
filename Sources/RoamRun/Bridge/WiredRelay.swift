@@ -382,7 +382,15 @@ enum WiredRoute {
         guard running.wiredPeer != saved else { return nil }
         return "\(device) is saved as \(name(saved, mac: mac)). "
             + "\(running.cli == true ? "The Terminal bridge" : "The other copy's bridge") uses "
-            + "\(name(running.wiredPeer, mac: mac))."
+            + "\(name(running.wiredPeer, mac: mac)). Either way that bridge stops and RoamRun starts its own. "
+            + "Keep also saves that connection."
+    }
+
+    /// Whether what Manage showed may still be taken over: it runs through the same route, or has ended.
+    static func isAsShown(_ shown: StatusFile.Entry, now: StatusFile.Entry?) -> Bool {
+        now.map {
+            $0.wiredPeer == shown.wiredPeer
+        } ?? true
     }
 }
 
