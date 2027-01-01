@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 extension CLI {
@@ -360,6 +361,12 @@ extension CLI {
         live?.kind == .ready && live?.deviceNetwork == .cellular && ping != .noPong
     }
 
+    /// Whether doctor judges a device by device control alone: on a Mac without Xcode a bridge has no use.
+    /// Not where one runs all the same, nor where the device isn't paired for device control or isn't checked.
+    nonisolated static func controlOnly(xcode: Bool, live: StatusFile.Entry?, paired: Bool, checkAll: Bool) -> Bool {
+        !xcode && live == nil && paired && checkAll
+    }
+
     /// The port doctor asks a share for: the one it says the device is on now, as the bridge takes it
     /// (the share refuses the old one), unless it serves another device.
     nonisolated static func usbPort(_ answer: WiredAnswer?, known: String?, saved: UInt16) -> UInt16 {
@@ -427,19 +434,47 @@ extension CLI {
             return healthy
         }
 
+        let live = StatusFile.read()
+        let devicectl = FileManager.default.isExecutableFile(atPath: "/usr/bin/xcrun")
+            && shell("/usr/bin/xcrun", ["--find", "devicectl"]) != nil
+        // Installed but not selected, it is still meant to be used.
+        let xcode = devicectl || NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.dt.Xcode") != nil
+        let controlOnly = Set(profiles.filter { p in
+            controlOnly(xcode: xcode, live: live[p.id], paired: p.udid.map {
+                DeviceControlWire.hasPairing(udid: $0, in: ProfileStore.directory)
+            } ?? false, checkAll: checkAll)
+        }
+        .map(\.id))
+        // Device control goes over the device's VPN, whatever route is saved for the bridge.
+        let routed = Set(profiles.filter { p in
+            controlOnly.contains(p.id) && p.wiredPeer != nil
+        }
+        .map(\.id))
+        let profiles = profiles.map { p in
+            var p = p
+            if controlOnly.contains(p.id) {
+                p.wiredPeer = nil
+            }
+            return p
+        }
+        let noBridgeNeeded = !profiles.isEmpty && controlOnly.count == profiles.count
+
         section("This Mac", "mac")
-        check(
-            FileManager.default.isExecutableFile(atPath: "/usr/bin/xcrun") && shell(
-                "/usr/bin/xcrun",
-                ["--find", "devicectl"]
-            ) != nil,
-            "Xcode's devicectl is available",
-            fix: "Install Xcode and run it once (sudo xcode-select -s /Applications/Xcode.app)."
-        )
+        if noBridgeNeeded {
+            check(false,
+                  "Xcode isn't on this Mac — device control works without it",
+                  fix: "Only for using Xcode with the device on this Mac: install Xcode and run it once (sudo xcode-select -s /Applications/Xcode.app).",
+                  warnOnly: true)
+        } else {
+            check(devicectl, "Xcode's devicectl is available",
+                  fix: "Install Xcode and run it once (sudo xcode-select -s /Applications/Xcode.app).")
+        }
         let ip = InterfaceMonitor.currentIPv4()
         let lan = InterfaceMonitor.lanInterface
-        check(ip != nil, "LAN address (\(lan)): \(ip ?? "none")",
-              fix: "Connect \(lan) to the network — the bridge listens where Xcode looks for devices. To use another interface, pick it in RoamRun (Open RoamRun › ⚙ Settings › Network).")
+        check(ip != nil,
+              "LAN address (\(lan)): \(ip ?? "none")",
+              fix: "Connect \(lan) to the network — the bridge listens where Xcode looks for devices. To use another interface, pick it in RoamRun (Open RoamRun › ⚙ Settings › Network).",
+              warnOnly: noBridgeNeeded)
         let orphans = DNSServiceProxy.orphanedHelperCount()
         check(
             orphans == 0,
@@ -448,7 +483,6 @@ extension CLI {
             warnOnly: true
         )
 
-        let live = StatusFile.read()
         let cli = TailscaleClient.fromSettings()
         let viaTailscale = { (p: DeviceProfile) in
             p.providerID == MeshProvider.tailscale.rawValue
@@ -484,47 +518,69 @@ extension CLI {
         }
         for p in profiles {
             section("\n\(p.displayName) (\(p.providerIP))", p.displayName)
-            switch controlState(p.id, udid: p.udid ?? live[p.id]?.udid) {
-            case .notSetUp: break
-            case .connected: check(true, "Device control: connected")
-            case .notConnected:
+            let controlOnly = controlOnly.contains(p.id)
+            let control = controlState(p.id, udid: p.udid ?? live[p.id]?.udid)
+            let connected = controlOnly && control == .connected
+            let notConnected = {
                 check(false,
                       "Device control: paired, but not connected",
-                      fix: "It connects while the device is on a Wi‑Fi, awake and reachable over the VPN — and then stays connected on cellular. Ask the user to unlock it on Wi‑Fi.",
-                      warnOnly: true)
+                      fix: "It connects while the device is on a Wi‑Fi, awake and reachable over the VPN — and then stays connected on cellular. Ask the user to unlock it on Wi‑Fi. The app tries again every few minutes; `roamrun look \(commandName(p))` tries at once.",
+                      warnOnly: !controlOnly)
+            }
+            // Last, wherever the checks end: one on the way there may say why.
+            defer {
+                if controlOnly {
+                    if control == .notConnected {
+                        notConnected()
+                    }
+                    note("Bridge and Xcode's pairing not checked: only Xcode uses them, and it isn't on this Mac")
+                }
+            }
+            switch control {
+            case .notSetUp where controlOnly: check(false, "Device control: its pairing was just removed")
+            case .notSetUp: break
+            case .connected: check(true, "Device control: connected")
+            case .notConnected where controlOnly: break
+            case .notConnected: notConnected()
             case .refused:
                 check(false,
                       "Device control: RoamRun's pairing can no longer be used",
-                      fix: "It was removed on the device, was made by a build that didn't keep the device's key with it, or this Mac can't read what it saved (its key is gone from the Keychain, or was refused). Ask the user to pair again: the RoamRun app, the device's page, Device control › Pair Again… (same Wi‑Fi, iOS 27 or later).",
-                      warnOnly: true)
+                      fix: "It was removed on the device, was made by a build that didn't keep the device's key with it, or this Mac can't read what it saved (its key is gone from the Keychain, or was refused). Ask the user to pair again: the RoamRun app, the device's page, Device control › Pair Again… (same Wi‑Fi, iOS 27 or later). On a Mac away from the device: `roamrun pair control --with <a Mac beside the device>`, or `roamrun key import <file>` of a new key made on one.",
+                      warnOnly: !controlOnly)
             case .another:
                 check(
                     false,
                     "Device control: what answers at the device's address isn't the device RoamRun paired with",
-                    fix: "It is told nothing of this Mac's and sent no input. If the device was erased or replaced, ask the user to pair again (the RoamRun app, the device's page); if not, something else on the network has the device's address — check the address saved for it."
+                    fix: "It is told nothing of this Mac's and sent no input. If the device was erased or replaced, ask the user to pair again (the RoamRun app, the device's page; on a Mac away from the device, remove the pairing on that page, then `roamrun pair control --with <a Mac beside the device>`); if not, something else on the network has the device's address — check the address saved for it."
                 )
             case .listUnreadable:
                 check(false,
                       "Device control: the Keychain didn't give RoamRun its list of devices switched on",
                       fix: "Nothing is switched on until it does. Ask the user to open the device's page in the RoamRun app: it says what to do (a question from macOS about that item is not to be allowed).",
-                      warnOnly: true)
+                      warnOnly: !controlOnly)
             case .switchedOff:
                 check(false,
                       "Device control: switched off for this device",
                       fix: "Commands and agents are refused while its switch is off. Ask the user to switch it on: the RoamRun app, the device's page, Device control.",
-                      warnOnly: true)
+                      warnOnly: !controlOnly)
             case .noApp:
                 check(false, "Device control: the RoamRun app isn't running (or is a build without it)",
-                      fix: "Open RoamRun: it holds the connection that look, tap and the rest use.", warnOnly: true)
+                      fix: "Open RoamRun: it holds the connection that look, tap and the rest use.",
+                      warnOnly: !controlOnly)
             case .keptOut:
                 check(false,
                       "Device control: this process isn't allowed to reach the RoamRun app",
                       fix: "A sandbox around it keeps it from the app's socket (the app may well be running). Ask the user which they want: roamrun allowed to run outside the sandbox, or the MCP tools (`roamrun mcp`) added to the agent.",
-                      warnOnly: true)
+                      warnOnly: !controlOnly)
             }
             if !checkAll, live[p.id] == nil {
                 note("Bridge is off — not checked (roamrun doctor \(commandName(p)) checks it anyway)")
                 continue
+            }
+            if routed.contains(p.id) {
+                note(
+                    "Saved USB route not checked: device control goes over the VPN. Find RemotePairing Port in the app needs a direct connection chosen first (Connection › Change…)"
+                )
             }
             // On this Wi‑Fi Xcode reaches the device directly: the VPN path doesn't matter.
             switch doctorPath(live[p.id], saved: p.wiredPeer) {
@@ -567,8 +623,10 @@ extension CLI {
                         )
                         continue
                     }
-                    check(peer.online, "Tailscale peer “\(peer.name)” is \(peer.online ? "online" : "offline")",
-                          fix: "Unlock the device and keep its screen on — while it sleeps, iOS pauses the Tailscale VPN too.")
+                    check(peer.online,
+                          "Tailscale peer “\(peer.name)” is \(peer.online ? "online" : "offline")",
+                          fix: "Unlock the device and keep its screen on — while it sleeps, iOS pauses the Tailscale VPN too.",
+                          warnOnly: connected)
                     // On this Wi-Fi Xcode reaches the device directly; the Tailscale path doesn't matter.
                     if peer.online, live[p.id]?.kind != .local {
                         check(!peer.curAddr.isEmpty, "Path: \(peer.pathDescription)",
@@ -579,12 +637,20 @@ extension CLI {
                     note("VPN address entered by hand — Tailscale checks skipped")
                 }
                 let open = await ReachabilityProbe.checkTCP(host: p.providerIP, port: p.remotePairingPort, timeout: 4)
-                let ping = !open && viaTailscale(p) ? cli.pingResult(p.providerIP) : nil
+                var ping = !open && viaTailscale(p) ? cli.pingResult(p.providerIP) : nil
+                // One ping is lost now and then, and the app asked the device within the last minute or so.
+                if connected, ping == .noPong, cli.pingResult(p.providerIP) == .pong {
+                    ping = .pong
+                }
                 if open {
                     check(true, "RemotePairing port \(p.remotePairingPort) is reachable")
                 } else if goesOnOverCellular(live[p.id], ping: ping) {
                     note(
                         "RemotePairing port \(p.remotePairingPort) doesn't answer, as expected on cellular: the session set up on Wi‑Fi goes on without it"
+                    )
+                } else if connected, ping != .noPong {
+                    note(
+                        "RemotePairing port \(p.remotePairingPort) doesn't answer, as happens on cellular: device control stays connected without it"
                     )
                 } else if ping == .pong {
                     // Tailscale answers but the iPhone's service doesn't: the iOS
@@ -601,7 +667,7 @@ extension CLI {
                               :
                               "Ask the user to unlock the device, keep the screen on and make sure its VPN is on. \(ProxyBridge.findsMovedPort(p)).")
                 }
-                if open {
+                if open, !connected {
                     let speaks = await ReachabilityProbe.speaksRemotePairing(
                         host: p.providerIP,
                         port: p.remotePairingPort
@@ -609,6 +675,9 @@ extension CLI {
                     check(speaks, "Device \(speaks ? "answers" : "does not answer") the RemotePairing handshake",
                           fix: "Another service holds this port. Run Find RemotePairing Port in the app.")
                 }
+            }
+            if controlOnly {
+                continue
             }
             // How remotepairingd last resolved our record (nil = pairing lost), or any
             // advert matched to this UDID. Only plain hex/UUIDs go into the predicates.

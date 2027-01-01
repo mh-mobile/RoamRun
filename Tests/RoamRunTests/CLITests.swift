@@ -360,6 +360,16 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(CLI.tailscaleNeeded(wired, live: nil, checkAll: true))
 }
 
+@Test func doctorJudgesAMacWithoutXcodeByDeviceControl() {
+    let running = StatusFile.Entry(pid: 1, cli: true, udid: nil, status: "Ready", detail: "", ready: true,
+                                   tunnelPorts: [], updated: .now, state: "ready")
+    #expect(CLI.controlOnly(xcode: false, live: nil, paired: true, checkAll: true))
+    #expect(!CLI.controlOnly(xcode: true, live: nil, paired: true, checkAll: true)) // "Bridge is off" fails
+    #expect(!CLI.controlOnly(xcode: false, live: running, paired: true, checkAll: true)) // it needs Xcode
+    #expect(!CLI.controlOnly(xcode: false, live: nil, paired: false, checkAll: true))
+    #expect(!CLI.controlOnly(xcode: false, live: nil, paired: true, checkAll: false)) // not checked: no fail
+}
+
 @Test func aStatusProbeGetsOnlyTheTimeTheWaitHasLeft() {
     let now = Date.now
     #expect(CLI.probeSeconds(by: nil, now: now) == 10) // no --wait: unchanged

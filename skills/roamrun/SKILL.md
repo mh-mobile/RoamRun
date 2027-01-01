@@ -210,8 +210,8 @@ The app can save the route (**Connection → Change… → USB on another Mac**)
 it; `--via` overrides it only for this CLI bridge, and the phone's wireless address stays saved.
 Status reports network `usb` (and the USB Mac as `usbVia` in `--json`), and doctor
 checks the USB route: the running bridge's, or with `roamrun doctor iPhone` the saved one
-while none runs. Stop a Terminal share with Ctrl-C, either kind with **Stop Sharing** in the app
-on that Mac (docs/usb.md has the details). **Manage in RoamRun** moves a Terminal bridge into the
+while none runs (not where section 8 has it judge by device control alone). Stop a Terminal
+share with Ctrl-C, either kind with **Stop Sharing** in the app on that Mac (docs/usb.md has the details). **Manage in RoamRun** moves a Terminal bridge into the
 app; when its route isn't the saved one, the app asks the user which to keep. `up --via` alone
 never changes the saved route.
 
@@ -541,7 +541,8 @@ already-running app, and never exits on its own — run it in the background:
 ## 8. When something fails
 
 - Run `roamrun doctor iPhone --json`; act on the first `"result": "fail"`. Its
-  `fix` says what to do — if it involves the iPhone, ask the user.
+  `fix` says what to do — if it involves the iPhone, ask the user. On a Mac without
+  Xcode, where no bridge runs, it judges a device paired for device control by that alone.
 - `ready: false` with a note that the iPhone is probably asleep, xcodebuild
   listing only simulators, or CoreDevice error 4016 → ask the user to unlock.
 - `doctor` says Tailscale reaches the iPhone but the RemotePairing port doesn't
