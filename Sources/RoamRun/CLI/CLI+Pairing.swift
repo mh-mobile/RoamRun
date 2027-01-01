@@ -279,7 +279,7 @@ extension CLI {
 
     private static func sentence(_ why: PairWire.Refusal, other: String, device: String) -> String {
         switch why {
-        case .exists: "\(other) already holds a pairing for \(device): there, remove it first (the RoamRun app, on the device's page), then run both commands again"
+        case .exists: "\(other) already holds a pairing for \(device), or has another device under that name: there, remove the pairing first (the RoamRun app, on the device's page; `roamrunctl devices remove` where it has no RoamRun), or for another device give roamrunctl's command --as <another name>; then run both commands again"
         case .cancelled: "it was stopped on \(other); nothing was kept there"
         case .anotherDevice: "the device that paired isn't \(device) as \(other) has it saved; nothing was kept there. Remove the pairing just made on the device (Settings › Privacy & Security › Developer Mode)"
         case .notPaired: "the pairing wasn't completed on \(device) (a wrong code, refused there, or not in time); nothing was kept on \(other). Run this again: \(other) goes on waiting for it (if its command has ended, run that again first)"
