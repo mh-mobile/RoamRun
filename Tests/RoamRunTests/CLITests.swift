@@ -10,6 +10,8 @@ import Testing
     #expect(CLI.shellName("Hiro's \"iPad\" $1") == #"'Hiro'\''s "iPad" $1'"#)
     // A quote with an accent over it is one character to Swift, and a quote to the shell.
     #expect(CLI.shellName("a'\u{301};b") == "'a'\\''\u{301};b'")
+    // fish takes \' inside quotes for a quote.
+    #expect(CLI.shellName(#"a\'; b"#) == #"'a'\\''\''; b'"#)
 }
 
 // MARK: - Install: which signing a provisioning profile allows
