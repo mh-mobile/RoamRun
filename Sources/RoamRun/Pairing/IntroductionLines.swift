@@ -211,6 +211,29 @@ enum Introduction {
         return name.isEmpty ? "RoamRun" : name
     }
 
+    /// What a line is given of a name. One of 64 is read too, but roamrunctl keeps a device under 63 at most.
+    static let deviceNameMost = 63
+
+    /// A device's name as its line may hold it, made of the one it has here: joined emoji come apart, a long
+    /// name is cut between characters. `other` when nothing that shows is left.
+    static func deviceName(_ wanted: String, or other: String) -> String {
+        var shown = String.UnicodeScalarView()
+        shown.append(contentsOf: wanted.unicodeScalars
+            .filter {
+                shows(String($0))
+            }
+            .drop {
+                $0 == "-" || $0.properties.isWhitespace || $0.properties.isDefaultIgnorableCodePoint
+            })
+        var name = ""
+        for character in String(shown) {
+            guard name.utf8.count + String(character).utf8.count <= deviceNameMost else { break }
+            name.append(character)
+        }
+        name = name.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? other : name
+    }
+
     /// Whether text reads on a screen as what it is: no control characters, none that format
     /// or reorder what is around them, and no line breaks.
     static func shows(_ text: String) -> Bool {

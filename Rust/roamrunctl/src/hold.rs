@@ -72,7 +72,8 @@ pub fn filed(name: &str) -> String {
     let filed: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
     // Not led by what a command reads as an option, or hides as a file.
     let filed = filed.trim_start_matches(['-', '.']);
-    if filed.is_empty() { "device".into() } else { filed.into() }
+    // One byte a character by now, and `device::named` takes 63.
+    if filed.is_empty() { "device".into() } else { filed[..filed.len().min(63)].into() }
 }
 
 /// The other machine's word for why it ended, as a sentence.
@@ -369,6 +370,7 @@ mod tests {
         assert_eq!(filed("Taro's iPhone 15"), "Taro-s-iPhone-15");
         // Not a name a command would read as an option.
         assert_eq!((filed("太郎のiPhone"), filed("太郎")), ("iPhone".to_string(), "device".to_string()));
+        assert_eq!((filed(&"n".repeat(70)), filed(&format!("a{}", "開".repeat(70))).len()), ("n".repeat(63), 63));
         // Nor one a folder hides.
         assert_eq!((filed(".hidden"), filed("..")), ("hidden".to_string(), "device".to_string()));
         // This machine's id is made once, and is that from then on.

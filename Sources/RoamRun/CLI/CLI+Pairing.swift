@@ -18,10 +18,19 @@ extension CLI {
         return device
     }
 
+    /// Said beside a line whose name isn't the one the device has here.
+    private static func noteName(in device: Introduction.Device, of profile: DeviceProfile) {
+        guard device.name != profile.displayName else { return }
+        note(
+            "Its name in the line is \(device.name): a name goes in with up to \(Introduction.deviceNameMost) bytes, without what may not show on another Mac, such as what joins emoji (--as <name> there saves it under another)"
+        )
+    }
+
     /// `devices export`: the line alone on stdout, what to do with it on stderr.
     static func exportDevice(_ profile: DeviceProfile) -> Never {
         let device = handover(of: profile)
         print(Introduction.line(device))
+        noteName(in: device, of: profile)
         note(
             "On the other Mac: roamrun devices add <that line>   (no key is in it; it names the device \(device.peer) on your tailnet)"
         )
@@ -270,7 +279,7 @@ extension CLI {
 
     private static func sentence(_ why: PairWire.Refusal, other: String, device: String) -> String {
         switch why {
-        case .exists: "\(other) already holds a pairing for \(device): there, remove it first (the RoamRun app, on the device's page), then run both commands again"
+        case .exists: "\(other) already holds a pairing for \(device), or has another device under that name: there, remove the pairing first (the RoamRun app, on the device's page; `roamrunctl devices remove` where it has no RoamRun), or for another device give roamrunctl's command --as <another name>; then run both commands again"
         case .cancelled: "it was stopped on \(other); nothing was kept there"
         case .anotherDevice: "the device that paired isn't \(device) as \(other) has it saved; nothing was kept there. Remove the pairing just made on the device (Settings › Privacy & Security › Developer Mode)"
         case .notPaired: "the pairing wasn't completed on \(device) (a wrong code, refused there, or not in time); nothing was kept on \(other). Run this again: \(other) goes on waiting for it (if its command has ended, run that again first)"
@@ -1180,11 +1189,11 @@ extension CLI {
             .value {
             case .saved:
                 note(
-                    "\(far.dnsName) says it connected to \(profile.displayName), and saved it. Whether the pairing was made shows there: roamrun up \(profile.displayName)"
+                    "\(far.dnsName) says it connected to \(profile.displayName), and saved it. Whether the pairing was made shows there: roamrun up, as it says there"
                 )
                 exit(0)
             case .unsaved: stop(
-                    "\(far.dnsName) says it connected to \(profile.displayName), but didn't save it: what it printed says why. By hand: `roamrun devices export \(profile.displayName)` here, `roamrun devices add <line>` there"
+                    "\(far.dnsName) says it connected to \(profile.displayName), but didn't save it: what it printed says why. By hand: `roamrun devices export \(commandName(profile))` here, `roamrun devices add <line>` there"
                 )
             case .notWaiting: stop(
                     "\(profile.displayName) stopped waiting before \(far.dnsName) answered: \(opens) on it, left open; then run this again"
@@ -1580,6 +1589,7 @@ extension CLI {
                     )
                 }
                 print(line)
+                noteName(in: handover, of: profile)
                 note("On \(far.name): roamrun devices add <that line>   then roamrun up, as it says there")
                 exit(1)
             case .deadline: code = .deadline
@@ -1593,6 +1603,7 @@ extension CLI {
         // No line where nothing was tried: a script that goes on would save a device that isn't paired.
         guard why == .carried else { exit(1) }
         print(Introduction.line(handover))
+        noteName(in: handover, of: profile)
         note(
             "On \(far.name): roamrun devices add <that line>   then roamrun up, as it says there   (that shows whether the pairing was made)"
         )

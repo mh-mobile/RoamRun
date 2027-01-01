@@ -74,7 +74,10 @@ extension Introduction {
             Device.keys.contains($0.key)
         }
         let device = Device(
-            name: profile.displayName,
+            name: deviceName(
+                profile.displayName,
+                or: profile.providerHostName.split(separator: ".").first.map(String.init) ?? ""
+            ),
             peer: profile.providerHostName,
             port: profile.remotePairingPort,
             txt: txt
