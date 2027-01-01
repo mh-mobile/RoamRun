@@ -439,7 +439,7 @@ extension CLI {
             && shell("/usr/bin/xcrun", ["--find", "devicectl"]) != nil
         // Installed but not selected, it is still meant to be used.
         let xcode = devicectl || NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.dt.Xcode") != nil
-        let controlOnly = Set(profiles.filter { p in
+        let byControl = Set(profiles.filter { p in
             controlOnly(xcode: xcode, live: live[p.id], paired: p.udid.map {
                 DeviceControlWire.hasPairing(udid: $0, in: ProfileStore.directory)
             } ?? false, checkAll: checkAll)
@@ -447,17 +447,17 @@ extension CLI {
         .map(\.id))
         // Device control goes over the device's VPN, whatever route is saved for the bridge.
         let routed = Set(profiles.filter { p in
-            controlOnly.contains(p.id) && p.wiredPeer != nil
+            byControl.contains(p.id) && p.wiredPeer != nil
         }
         .map(\.id))
         let profiles = profiles.map { p in
             var p = p
-            if controlOnly.contains(p.id) {
+            if byControl.contains(p.id) {
                 p.wiredPeer = nil
             }
             return p
         }
-        let noBridgeNeeded = !profiles.isEmpty && controlOnly.count == profiles.count
+        let noBridgeNeeded = !profiles.isEmpty && byControl.count == profiles.count
 
         section("This Mac", "mac")
         if noBridgeNeeded {
@@ -518,7 +518,7 @@ extension CLI {
         }
         for p in profiles {
             section("\n\(p.displayName) (\(p.providerIP))", p.displayName)
-            let controlOnly = controlOnly.contains(p.id)
+            let controlOnly = byControl.contains(p.id)
             let control = controlState(p.id, udid: p.udid ?? live[p.id]?.udid)
             let connected = controlOnly && control == .connected
             let notConnected = {
