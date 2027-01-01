@@ -70,6 +70,8 @@ What each command does, more exactly:
   return a few seconds late, because each round asks `devicectl` once.
 - `doctor` takes a name too. Without one it checks the devices that have a bridge running, or all
   of them if none has.
+- `up`, `doctor` and device control use the device's SOCKS5 proxy when enabled.
+  USB sharing still uses Tailscale.
 - `run` builds the Xcode project in the current folder with `-allowProvisioningUpdates`, so like
   Xcode it may create provisioning profiles. `--scheme` is needed only when there are several;
   `--workspace`, `--project` and `--configuration` (default `Debug`) are also taken. A scheme that

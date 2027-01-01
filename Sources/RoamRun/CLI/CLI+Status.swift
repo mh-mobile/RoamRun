@@ -331,27 +331,36 @@ extension CLI {
         }
     }
 
-    /// Whether doctor fails without Tailscale for this device: one entered by IP (another mesh VPN)
-    /// doesn't use it unless its route is another Mac's USB, one not checked or on this Wi‑Fi doesn't need
-    /// it now (Xcode reaches it directly).
+    /// A USB share needs local Tailscale. A proxy can reach a saved peer without it.
     nonisolated static func tailscaleNeeded(_ p: DeviceProfile, live: StatusFile.Entry?, checkAll: Bool) -> Bool {
-        let wired = live.map(\.wiredPeer) ?? p.wiredPeer
-        return (p.providerID == MeshProvider.tailscale.rawValue || wired != nil)
-            && (checkAll || live != nil) && live?.kind != .local
+        (checkAll || live != nil) && doctorPath(live, saved: p).needsTailscale
     }
 
     /// What doctor checks between this Mac and a device. A bridge over USB is checked through
     /// its share, with or without a UDID: never on the device's VPN, which it doesn't use. The
     /// saved route counts while no bridge runs.
     enum DoctorPath: Equatable {
-        case usb(WiredPeer), onThisWiFi, vpn
+        case usb(WiredPeer), onThisWiFi, tailscale, socks, vpn
+
+        var needsTailscale: Bool {
+            switch self {
+            case .usb, .tailscale: true
+            default: false
+            }
+        }
     }
 
-    nonisolated static func doctorPath(_ live: StatusFile.Entry?, saved: WiredPeer?) -> DoctorPath {
-        if let wired = live.map(\.wiredPeer) ?? saved {
+    nonisolated static func doctorPath(_ live: StatusFile.Entry?, saved p: DeviceProfile) -> DoctorPath {
+        if let wired = live.map(\.wiredPeer) ?? p.wiredPeer {
             return .usb(wired)
         }
-        return live?.kind == .local ? .onThisWiFi : .vpn
+        if live?.kind == .local {
+            return .onThisWiFi
+        }
+        if p.socks?.enabled == true {
+            return .socks
+        }
+        return p.providerID == MeshProvider.tailscale.rawValue ? .tailscale : .vpn
     }
 
     /// Whether a RemotePairing port that doesn't answer is no fault: it never does on cellular, while a
@@ -450,33 +459,27 @@ extension CLI {
 
         let live = StatusFile.read()
         let cli = TailscaleClient.fromSettings()
-        let viaTailscale = { (p: DeviceProfile) in
-            p.providerID == MeshProvider.tailscale.rawValue
+        var peers: [MeshDevice]?
+        let required = profiles.contains {
+            tailscaleNeeded($0, live: live[$0.id], checkAll: checkAll)
         }
-        var peers: [MeshDevice] = []
-        do {
-            peers = try cli.listDevices()
-            check(true, "Tailscale is running (\(peers.count) peers)")
-        } catch {
-            let fix = if case TailscaleClientError.cliNotFound = error {
-                "Install Tailscale, or set its CLI path in RoamRun (Open RoamRun › ⚙ Settings)."
-            } else {
-                "Open Tailscale on this Mac: signed in and connected. Homebrew's: `sudo brew services start tailscale`, then `sudo tailscale up`."
+        if required || profiles.contains(where: {
+            live[$0.id]?.kind == .local && doctorPath(nil, saved: $0) == .tailscale
+        }) {
+            do {
+                let devices = try cli.listDevices()
+                peers = devices
+                check(true, "Tailscale is running (\(devices.count) peers)")
+            } catch {
+                let fix = if case TailscaleClientError.cliNotFound = error {
+                    "Install Tailscale, or set its CLI path in RoamRun (Open RoamRun › ⚙ Settings)."
+                } else {
+                    "Open Tailscale on this Mac: signed in and connected. Homebrew's: `sudo brew services start tailscale`, then `sudo tailscale up`."
+                }
+                check(false, "Tailscale: \(error.localizedDescription)", fix: fix, warnOnly: !required)
             }
-            if profiles.contains(where: {
-                tailscaleNeeded($0, live: live[$0.id], checkAll: checkAll)
-            }) {
-                check(false, "Tailscale: \(error.localizedDescription)", fix: fix)
-                return finish()
-            }
-            if profiles.contains(where: {
-                viaTailscale($0) && live[$0.id]?.kind == .local
-            }) {
-                // Not needed while on this Wi‑Fi, but again when the device leaves it.
-                check(false, "Tailscale: \(error.localizedDescription)", fix: fix, warnOnly: true)
-            } else {
-                note("Tailscale not checked (no device uses it)")
-            }
+        } else {
+            note("Tailscale not checked (no selected route needs it)")
         }
 
         if profiles.isEmpty {
@@ -526,8 +529,13 @@ extension CLI {
                 note("Bridge is off — not checked (roamrun doctor \(commandName(p)) checks it anyway)")
                 continue
             }
+            let path = doctorPath(live[p.id], saved: p)
+            if peers == nil, path.needsTailscale {
+                note("Route checks skipped — local Tailscale is unavailable")
+                continue
+            }
             // On this Wi‑Fi Xcode reaches the device directly: the VPN path doesn't matter.
-            switch doctorPath(live[p.id], saved: p.wiredPeer) {
+            switch path {
             case .usb(let wired):
                 let fix = "Keep USB sharing on that Mac, with this Mac allowed, and the iPhone connected and unlocked."
                 let known = live[p.id]?.udid ?? p.udid
@@ -555,8 +563,8 @@ extension CLI {
                 }
             case .onThisWiFi:
                 note("On this Wi\u{2011}Fi — VPN checks skipped (Xcode reaches the device directly)")
-            case .vpn:
-                if viaTailscale(p) {
+            case .vpn, .tailscale, .socks:
+                if path == .tailscale, let peers {
                     guard let peer = peers.first(where: {
                         $0.ips.contains(p.providerIP)
                     }) else {
@@ -575,17 +583,37 @@ extension CLI {
                               fix: "Direct paths are much faster. Some networks (hotel, carrier NAT) force DERP.",
                               warnOnly: true)
                     }
-                } else {
+                } else if path == .vpn {
                     note("VPN address entered by hand — Tailscale checks skipped")
                 }
-                let open = await ReachabilityProbe.checkTCP(host: p.providerIP, port: p.remotePairingPort, timeout: 4)
-                let ping = !open && viaTailscale(p) ? cli.pingResult(p.providerIP) : nil
+                let proxy: SOCKSProxy?
+                do {
+                    proxy = try await p.socks?.proxy(for: p)
+                } catch {
+                    check(false, error.localizedDescription, fix: "Check this device's SOCKS5 settings in Connection.")
+                    continue
+                }
+                if let settings = p.socks, proxy != nil {
+                    note("SOCKS5 via \(settings.endpoint)")
+                }
+                let reply = await ReachabilityProbe.probe(host: p.providerIP, port: p.remotePairingPort, proxy: proxy)
+                if reply == .authenticationFailed {
+                    check(false, SOCKSError.authenticationFailed)
+                    continue
+                }
+                let open = reply == .answered
+                let ping = !open && path == .tailscale ? cli.pingResult(p.providerIP) : nil
                 if open {
                     check(true, "RemotePairing port \(p.remotePairingPort) is reachable")
                 } else if goesOnOverCellular(live[p.id], ping: ping) {
                     note(
                         "RemotePairing port \(p.remotePairingPort) doesn't answer, as expected on cellular: the session set up on Wi‑Fi goes on without it"
                     )
+                } else if proxy != nil {
+                    let hint = p.providerID == MeshProvider.manual.rawValue ? " \(ProxyBridge.findsMovedPort(p))." : ""
+                    check(false, "RemotePairing did not answer through SOCKS5",
+                          fix: "Check the proxy address, credentials and route to the device, and that the device is on Wi-Fi." +
+                              hint)
                 } else if ping == .pong {
                     // Tailscale answers but the iPhone's service doesn't: the iOS
                     // Tailscale data plane is stuck, or the iPhone left Wi-Fi.
@@ -595,17 +623,20 @@ extension CLI {
                         fix: "Ask the user to (1) check the device is on a Wi‑Fi with internet access (cellular alone is not enough); (2) toggle the VPN off and on in the device's Tailscale app — iOS Tailscale can show \"MagicSock function ReceiveIPv4 is not running\" and stop passing data while still looking connected. If it restarted, run Find RemotePairing Port in the app."
                     )
                 } else {
-                    check(false, "The device does not answer over \(viaTailscale(p) ? "Tailscale" : "the VPN")",
-                          fix: viaTailscale(p) ?
+                    check(false, "The device does not answer over \(path == .tailscale ? "Tailscale" : "the VPN")",
+                          fix: path == .tailscale ?
                               "Ask the user to unlock the device, keep the screen on and make sure Tailscale is on. If the Tailscale app shows a \"MagicSock … not running\" warning, toggle its VPN off and on."
                               :
                               "Ask the user to unlock the device, keep the screen on and make sure its VPN is on. \(ProxyBridge.findsMovedPort(p)).")
                 }
                 if open {
-                    let speaks = await ReachabilityProbe.speaksRemotePairing(
-                        host: p.providerIP,
-                        port: p.remotePairingPort
-                    )
+                    let handshake = await ReachabilityProbe.probe(host: p.providerIP, port: p.remotePairingPort,
+                                                                  proxy: proxy, handshake: true)
+                    if handshake == .authenticationFailed {
+                        check(false, SOCKSError.authenticationFailed)
+                        continue
+                    }
+                    let speaks = handshake == .answered
                     check(speaks, "Device \(speaks ? "answers" : "does not answer") the RemotePairing handshake",
                           fix: "Another service holds this port. Run Find RemotePairing Port in the app.")
                 }

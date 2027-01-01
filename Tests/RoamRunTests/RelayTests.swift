@@ -1,4 +1,5 @@
 import Foundation
+import DeviceControl
 import Testing
 @testable import RoamRun
 import Network
@@ -284,7 +285,7 @@ private func echo(_ conn: NWConnection, _ payload: Data) async -> Data? {
 /// A started relay on a free local port (random, retried if taken).
 /// `usbShare`: a USB share's port on this Mac, dialed in place of `upstream` (then the device's port).
 private func startedRelay(upstream: UInt16, spare: Bool = false, cap: Int = Relay.maxConnections,
-                          usbShare: UInt16? = nil,
+                          usbShare: UInt16? = nil, remoteIP: String = "127.0.0.1", proxy: SOCKSProxy? = nil,
                           clock: @escaping @Sendable () -> UInt64 = {
                               Relay.continuousNow()
                           },
@@ -292,12 +293,12 @@ private func startedRelay(upstream: UInt16, spare: Bool = false, cap: Int = Rela
 {
     var lastError: Error?
     for _ in 0 ..< 10 {
-        let r = Relay(localIP: "127.0.0.1", localPort: UInt16.random(in: 40000 ... 49000), remoteIP: "127.0.0.1",
+        let r = Relay(localIP: "127.0.0.1", localPort: UInt16.random(in: 40000 ... 49000), remoteIP: remoteIP,
                       remotePort: upstream, spare: spare, cap: cap,
                       wiredPeer: usbShare.map { _ in
                           WiredPeer(host: "127.0.0.1")
                       },
-                      wiredPort: usbShare ?? WiredPeer.port, udid: "00008150-0000000000000001",
+                      wiredPort: usbShare ?? WiredPeer.port, proxy: proxy, udid: "00008150-0000000000000001",
                       clock: clock, onPair: onPair)
         do { try await r.start()
             return r
@@ -306,8 +307,191 @@ private func startedRelay(upstream: UInt16, spare: Bool = false, cap: Int = Rela
     throw lastError!
 }
 
+/// Answers SOCKS5 locally and echoes tunnel or RemotePairing bytes.
+final class TestSOCKS: Sendable {
+    let server: EchoServer
+    let greetings = Counter()
+    let logins = Counter()
+    let connects = Counter()
+
+    init(authenticate: Bool = false, echoTunnel: UInt16? = nil) throws {
+        server = try EchoServer()
+        server.listener.newConnectionHandler = { [greetings, logins, connects] c in
+            c.start(queue: .global())
+            Task {
+                defer { c.cancel() }
+                func read(_ count: Int) async -> Data? {
+                    await withCheckedContinuation { cont in
+                        c.receive(minimumIncompleteLength: count, maximumLength: count) { bytes, _, _, _ in
+                            cont.resume(returning: bytes?.count == count ? bytes : nil)
+                        }
+                    }
+                }
+                func send(_ data: Data) async {
+                    await withCheckedContinuation { cont in
+                        c.send(content: data, completion: .contentProcessed { _ in
+                            cont.resume()
+                        })
+                    }
+                }
+                let method: UInt8 = authenticate ? 2 : 0
+                guard let header = await read(2), header[0] == 5, header[1] > 0,
+                      let methods = await read(Int(header[1])) else { return }
+                greetings.bump()
+                guard methods.contains(method) else {
+                    await send(Data([5, 0xff]))
+                    return
+                }
+                await send(Data([5, method]))
+                if authenticate {
+                    guard let auth = await read(9) else { return }
+                    logins.bump()
+                    let accepted = auth == Data([1, 3]) + Data("dev".utf8) + Data([3]) + Data("abc".utf8)
+                    await send(Data([1, accepted ? 0 : 1]))
+                    guard accepted else { return }
+                }
+                guard let request = await read(10), request.starts(with: [5, 1, 0, 1, 192, 0, 2, 1]) else { return }
+                connects.bump()
+                let port = Int(request[8]) * 256 + Int(request[9])
+                if port == 65534 {
+                    await send(Data([5, 5, 0, 1, 127, 0, 0, 1, 0, 1])) // target refused, login accepted
+                    return
+                }
+                await send(Data([5, 0, 0, 1, 127, 0, 0, 1, 0, 1]))
+                if let echoTunnel, port == Int(echoTunnel) {
+                    await send(Data("hello".utf8))
+                    _ = await read(1)
+                } else if let bytes = await read(port == 65535 ? 9 : 5) {
+                    #expect(port == 55000 || port == 65535)
+                    await send(bytes)
+                } else {
+                    #expect(port == 49152 || port == 65535)
+                }
+            }
+        }
+    }
+
+    func start(password: String? = nil) async throws -> SOCKSProxy {
+        let settings = SOCKSSettings(host: "127.0.0.1", port: await server.start())
+        let login = password.map {
+            SOCKSLogin(username: "dev", password: $0)
+        }
+        return try #require(await settings.proxy(for: profile("Test"), login: login))
+    }
+}
+
 extension TimingSensitive {
     @Suite(.serialized) struct RelayOnLocalhost {
+        @Test(arguments: [true, false])
+        func socksScanUsesTheProxyForEveryProbeAndHandshake(accepted: Bool) async throws {
+            guard #available(macOS 14, *) else { return }
+            let proxy = try TestSOCKS(authenticate: true)
+            let route = try await proxy.start(password: accepted ? "abc" : "xyz")
+            defer { proxy.server.stop() }
+            let result = await ReachabilityProbe.findRemotePairingPort(
+                host: "192.0.2.1", from: accepted ? 65534 : 65532, proxy: route
+            )
+            #expect(result == (accepted ? .found(65535) : .authenticationFailed))
+            #expect(proxy.greetings.value == proxy.logins.value)
+            #expect(proxy.logins.value == (accepted ? 3 : 1))
+            #expect(proxy.connects.value == (accepted ? 3 : 0))
+        }
+
+        @Test func socksScanStopsBeforeTheBatchWhenTheProxyRequiresALogin() async throws {
+            guard #available(macOS 14, *) else { return }
+            let proxy = try TestSOCKS(authenticate: true)
+            let route = try await proxy.start()
+            defer { proxy.server.stop() }
+            let result = await ReachabilityProbe.findRemotePairingPort(host: "192.0.2.1", from: 65533, proxy: route)
+            #expect(result == .authenticationFailed)
+            #expect((1 ... 2).contains(proxy.greetings.value))
+            #expect(proxy.logins.value == 0 && proxy.connects.value == 0)
+        }
+
+        @Test(arguments: [true, false])
+        func socksSilenceOrAnUnexpectedReplyIsNotARefusal(silent: Bool) async throws {
+            guard #available(macOS 14, *) else { return }
+            let server = try EchoServer(silent: silent)
+            defer { server.stop() }
+            let settings = SOCKSSettings(host: "127.0.0.1", port: await server.start())
+            let route = try #require(await settings.proxy(for: profile("Test")))
+            #expect(await !route.refusesAnonymousAccess(timeout: 0.2))
+        }
+
+        @Test(arguments: [UInt16(65534), 65535])
+        func socksScanChecksAnonymousAccessOnlyAfterARefusedPort(first: UInt16) async throws {
+            guard #available(macOS 14, *) else { return }
+            let proxy = try TestSOCKS()
+            let route = try await proxy.start()
+            defer { proxy.server.stop() }
+            let result = await ReachabilityProbe.findRemotePairingPort(host: "192.0.2.1", from: first, proxy: route)
+            #expect(result == .found(65535))
+            #expect(proxy.connects.value == (first == 65534 ? 3 : 2))
+            #expect(proxy.greetings.value == (first == 65534 ? 4 : 2))
+        }
+
+        @Test(arguments: [true, false])
+        func socksDeviceControlUsesTheSavedProxyWithoutAnXcodeBridge(accepted: Bool) async throws {
+            let proxy = try TestSOCKS(authenticate: true)
+            let settings = SOCKSSettings(host: "127.0.0.1", port: await proxy.server.start(), credentialID: UUID())
+            defer { proxy.server.stop() }
+            let login = try JSONEncoder().encode(SOCKSLogin(username: "dev", password: accepted ? "abc" : "bad"))
+            let store = SOCKSKeychain(read: { _ in
+                (errSecSuccess, login)
+            })
+            let session = DeviceSession(ip: "192.0.2.1", port: 65534, id: UUID(), socks: settings, keychain: store,
+                                        pairing: {
+                                            try scratchPairing()
+                                        })
+            defer { session.close() }
+            // The proxy either rejects the login or reports that the device refused the port.
+            do { try session.connect()
+                Issue.record("Unexpected control session")
+            } catch {
+                #expect(String(describing: error)
+                    .contains(accepted ? "Connection refused" : "SOCKS5 authentication failed"))
+            }
+            if !accepted {
+                #expect(throws: DeviceSession.Failure.self) { try session.connect() }
+            }
+            #expect(!session.isRefused && proxy.logins.value == 1)
+            #expect(proxy.connects.value == (accepted ? 1 : 0))
+        }
+
+        @Test func socksRouteCarriesProbesAndTunnelBytes() async throws {
+            guard #available(macOS 14, *) else { return }
+            let proxy = try TestSOCKS()
+            let route = try await proxy.start()
+            defer { proxy.server.stop() }
+            #expect(await ReachabilityProbe.probe(host: "192.0.2.1", port: 49152, proxy: route) == .answered)
+            let relay = try await startedRelay(upstream: 55000, spare: true, remoteIP: "192.0.2.1", proxy: route)
+            defer { relay.stop() }
+            let payload = Data("hello".utf8)
+            #expect(await roundTrip(port: relay.localPort, payload: payload) == payload)
+            #expect(proxy.connects.value == 2)
+        }
+
+        @Test func socksLoopbackDeviceCannotPassAProxyTestByAnsweringDirectly() async throws {
+            guard #available(macOS 14, *) else { return }
+            let phone = try EchoServer()
+            let port = await phone.start()
+            defer { phone.stop() }
+            let proxy = try TestSOCKS()
+            let route = try await proxy.start()
+            defer { proxy.server.stop() }
+            #expect(await ReachabilityProbe.speaksRemotePairing(host: "127.0.0.1", port: port))
+            for handshake in [false, true] {
+                let reply = await ReachabilityProbe.probe(
+                    host: "127.0.0.1",
+                    port: port,
+                    proxy: route,
+                    handshake: handshake
+                )
+                #expect(reply == .unreachable)
+            }
+            #expect(phone.accepted == 1 && proxy.connects.value == 0)
+        }
+
         @Test func bytesGoThroughUnchanged() async throws {
             let server = try EchoServer()
             let upstream = await server.start()

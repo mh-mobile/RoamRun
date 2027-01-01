@@ -6,18 +6,28 @@ struct ConnectionSettingsView: View {
     let profile: DeviceProfile
     @State private var useUSB: Bool
     @State private var host: String
-    @State private var saving = false
-    @State private var error: String?
+    @State private var proxy: SOCKSDraft
+    @State private var progress: String?
+    @State private var result: Feedback?
+
+    private enum Feedback {
+        case answered, failed(String)
+    }
 
     /// Opens on the saved route, whatever a Terminal bridge runs through.
     init(profile: DeviceProfile) {
         self.profile = profile
         _useUSB = State(initialValue: profile.wiredPeer != nil)
         _host = State(initialValue: profile.wiredPeer?.host ?? "")
+        _proxy = State(initialValue: SOCKSDraft(profile.socks))
     }
 
     private var chosen: WiredPeer? {
         useUSB ? WiredPeer(host: host) : nil
+    }
+
+    private var unchanged: Bool {
+        chosen == profile.wiredPeer && proxy.unchanged(from: profile.socks)
     }
 
     private var macs: [MeshDevice] {
@@ -85,51 +95,121 @@ struct ConnectionSettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if #available(macOS 14, *) {
+                proxyFields
+            } else if profile.socks?.enabled == true {
+                Toggle("Use SOCKS5 proxy (requires macOS 14)", isOn: $proxy.enabled)
+            }
             Text("The connection is remembered. Changing it reconnects a running bridge.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if let error {
+            if case .failed(let error) = result {
                 Text(error)
                     .font(.callout)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if case .answered = result {
+                Label("Device answered through SOCKS5", systemImage: "checkmark.circle").foregroundStyle(.green)
             }
             Divider()
             HStack {
-                if saving {
+                if let progress {
                     ProgressView().controlSize(.small)
-                    Text("Updating connection…").foregroundStyle(.secondary)
+                    Text(progress).foregroundStyle(.secondary)
+                } else if #available(macOS 14, *), proxy.enabled {
+                    Button("Test Connection", action: testConnection).accessibilityIdentifier("test-socks5")
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) {
                     dismiss()
                 }.keyboardShortcut(.cancelAction)
                 Button("Save Connection") {
-                    saving = true
-                    error = nil
+                    progress = "Updating connection…"
+                    result = nil
                     Task {
-                        error = await coordinator.setConnection(profile.id, via: chosen)
-                        saving = false
-                        if error == nil {
+                        defer { progress = nil }
+                        if let error = await coordinator.setConnection(profile.id, via: chosen, draft: proxy) {
+                            result = .failed(error)
+                        } else {
                             dismiss()
                         }
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(chosen == profile.wiredPeer || useUSB && !WiredShare.isTailnetIPv4(host))
+                .disabled(unchanged || useUSB && !WiredShare.isTailnetIPv4(host))
                 .accessibilityIdentifier("save-device-connection")
             }
         }
         .padding(24)
         .frame(width: 510)
-        .disabled(saving)
-        .interactiveDismissDisabled(saving)
+        .disabled(progress != nil)
+        .interactiveDismissDisabled(progress != nil)
+        .onChange(of: proxy) { _ in
+            result = nil
+        }
         .onChange(of: chosen) { _ in
-            error = nil
+            result = nil
         }
         .onAppear {
             coordinator.refreshTailscale()
+        }
+    }
+
+    @ViewBuilder private var proxyFields: some View {
+        Toggle(useUSB ? "Use SOCKS5 proxy for device control" : "Use SOCKS5 proxy", isOn: $proxy.enabled)
+            .accessibilityIdentifier("enable-socks5")
+        if proxy.enabled {
+            Form {
+                LabeledContent("Server") {
+                    TextField("Server", text: $proxy.host, prompt: Text("IP address or hostname")).labelsHidden()
+                    Text("Port")
+                    TextField("Port", text: $proxy.port, prompt: Text("1080")).labelsHidden().frame(width: 70)
+                }
+                Picker("Authentication", selection: $proxy.authenticate) {
+                    Text("None").tag(false)
+                    Text("Username and password").tag(true)
+                }
+                if proxy.authenticate {
+                    TextField("Username", text: $proxy.username)
+                    SecureField("Password", text: $proxy.password)
+                    if let saved = profile.socks, saved.credentialID != nil,
+                       proxy.host == saved.host, proxy.port == String(saved.port)
+                    {
+                        Text("Leave both fields blank to keep the Keychain login.").font(.caption)
+                    }
+                    if !SOCKSSettings.isLoopback(.init(proxy.host)) {
+                        Text("SOCKS5 sends the login unencrypted. Use an encrypted connection to the proxy.")
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .formStyle(.columns)
+        }
+    }
+
+    private func testConnection() {
+        guard Snapshot.path == nil, Snapshot.fakeProfiles == nil else { return }
+        progress = "Testing…"
+        result = nil
+        Task {
+            defer { progress = nil }
+            do {
+                let edit = try proxy.connection(previous: profile.socks)
+                guard let route = try await edit.settings?.proxy(for: profile, login: edit.login, retry: true)
+                else { return }
+                switch await ReachabilityProbe.probe(host: profile.providerIP, port: profile.remotePairingPort,
+                                                     timeout: 8, proxy: route, handshake: true)
+                {
+                case .answered: result = .answered
+                case .authenticationFailed: result = .failed(SOCKSError.authenticationFailed)
+                case .unreachable: result =
+                    .failed("No RemotePairing reply. Check the proxy, login and device connection.")
+                }
+            } catch {
+                result = .failed(error.localizedDescription)
+            }
         }
     }
 }

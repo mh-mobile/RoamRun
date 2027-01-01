@@ -9,10 +9,11 @@ struct SharedPairing: Codable, Equatable {
     /// The pairing itself, a property list's text.
     var pairing: String
 
-    /// Without the route saved here: a USB share admits only the Mac it was started for.
+    /// USB and proxy settings belong to this Mac.
     init(device: DeviceProfile, pairing: String) {
         self.device = device
         self.device.wiredPeer = nil
+        self.device.socks = nil
         self.pairing = pairing
     }
 
@@ -24,6 +25,7 @@ struct SharedPairing: Codable, Equatable {
               read.device.serviceType == "_remotepairing._tcp",
               ["local", "local."].contains(read.device.domain) else { return nil }
         read.device.wiredPeer = nil
+        read.device.socks = nil
         return read
     }
 }

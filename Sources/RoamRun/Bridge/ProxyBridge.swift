@@ -179,6 +179,7 @@ final class ProxyBridge: ObservableObject {
     private let statusDir: URL
     private let statusLive: StatusFile.Liveness
     private let env: BridgeEnv
+    private var proxy: SOCKSProxy?
     private let wiredPeer: WiredPeer?
     /// The UDID a USB bridge asks the share for: the saved one, else the one the share serves.
     private let wiredIdentity: WiredIdentity?
@@ -214,11 +215,11 @@ final class ProxyBridge: ObservableObject {
         wiredIdentity = identity
         if let wiredPeer, let identity {
             let check = env.checkWiredTCP, ask = env.askWiredUDID
-            configured.checkTCP = { _, port in
+            configured.checkTCP = { _, port, _ in
                 guard let udid = await identity.udid(asking: {
                     await ask(wiredPeer)
-                }) else { return false }
-                return await check(wiredPeer, udid, port)
+                }) else { return .unreachable }
+                return await check(wiredPeer, udid, port) ? .answered : .unreachable
             }
         }
         self.env = configured
@@ -320,8 +321,26 @@ final class ProxyBridge: ObservableObject {
         }
         guard gen == generation else { return }
 
+        if wiredPeer == nil, let settings = profile.socks, settings.enabled {
+            do {
+                let route = try await settings.proxy(
+                    for: profile,
+                    retry: reason == .manual,
+                    keychain: env.proxyKeychain
+                )
+                guard gen == generation else { return }
+                proxy = route
+            } catch {
+                guard gen == generation else { return }
+                if (error as? SOCKSError)?.stopsRetry == true {
+                    memory.block = .proxyAuthentication
+                }
+                setState(.error(error.localizedDescription))
+                return
+            }
+        }
         setState(.starting("Probing \(route):\(pairingPort)"))
-        var reachable = await env.checkTCP(profile.providerIP, pairingPort)
+        var reachable = await checkTCP(profile.providerIP, pairingPort)
         if reachable {
             pingsNotRun = 0
         } // reached through this Mac's Tailscale: it works
@@ -367,12 +386,13 @@ final class ProxyBridge: ObservableObject {
                     "; its port isn't searched for again until \(until.formatted(date: .omitted, time: .shortened))" +
                     " (Start or Find RemotePairing Port in the app, or `roamrun up` again, scans now)"
             }
-            setState(
-                .error(
-                    "\(profile.providerIP) did not respond on RemotePairing port \(pairingPort) — the device may be locked or asleep (unlock it and keep the screen on), off Wi-Fi, or its mesh VPN may be off" +
-                        waits
-                )
-            )
+            let problem: String
+            if let settings = profile.socks, settings.enabled {
+                problem = "No reply from \(profile.providerIP):\(pairingPort) via SOCKS5 at \(settings.endpoint). Check the proxy login and the device's VPN and Wi-Fi"
+            } else {
+                problem = "\(profile.providerIP) did not respond on RemotePairing port \(pairingPort) — the device may be locked or asleep (unlock it and keep the screen on), off Wi-Fi, or its mesh VPN may be off"
+            }
+            setState(.error(problem + waits))
             return
         }
 
@@ -503,6 +523,10 @@ final class ProxyBridge: ObservableObject {
     /// The 10 s check while active (internal: tests drive it instead of the timer).
     func tick() {
         retryStatusWriteIfPending()
+        if proxyLoginRejected {
+            proxyLoginFailed(gen: generation)
+            return
+        }
         evaluate()
         renewIfStuck()
         standAsideIfHome()
@@ -537,6 +561,7 @@ final class ProxyBridge: ObservableObject {
     func stop() {
         generation += 1
         teardown()
+        proxy = nil
         setState(.off)
         log("bridge stopped")
     }
@@ -583,6 +608,7 @@ final class ProxyBridge: ObservableObject {
         while true {
             let relay = Relay(localIP: localIP, localPort: localPort, remoteIP: profile.providerIP,
                               remotePort: remotePort, spare: tunnelPort != nil, wiredPeer: wiredPeer,
+                              proxy: proxy,
                               udid: wiredIdentity?.current ?? profile.udid,
                               clock: env.relayClock,
                               onOpenCountChange: onOpenCountChange,
@@ -1019,7 +1045,8 @@ final class ProxyBridge: ObservableObject {
     /// can't reach is neither — it is going, and the tunnel will close.
     private func probeNetwork() {
         // Once a minute: while the port keeps answering, this would otherwise dial it every tick.
-        guard !probingNetwork, env.now().timeIntervalSince(lastNetworkProbe) >= 60 else { return }
+        guard !proxyLoginRejected, !probingNetwork,
+              env.now().timeIntervalSince(lastNetworkProbe) >= 60 else { return }
         probingNetwork = true
         lastNetworkProbe = env.now()
         let gen = generation, ip = profile.providerIP, port = pairingPort
@@ -1027,10 +1054,14 @@ final class ProxyBridge: ObservableObject {
         Task {
             // Twice, 5 s apart: one lost probe (a Tailscale stall, a Wi‑Fi hiccup) must not
             // close a Wi‑Fi session.
-            var answers = await env.checkTCP(ip, port)
+            defer { probingNetwork = false }
+            var answers = await checkTCP(ip, port)
+            guard gen == generation, !proxyLoginRejected else { return }
             if !answers {
                 try? await Task.sleep(for: .seconds(5))
-                answers = await env.checkTCP(ip, port)
+                guard gen == generation, !proxyLoginRejected else { return }
+                answers = await checkTCP(ip, port)
+                guard gen == generation, !proxyLoginRejected else { return }
             }
             let reached = answers ? true
                 : await Self.stillReached(tailscale: tailscale,
@@ -1040,8 +1071,7 @@ final class ProxyBridge: ObservableObject {
                                           ping: {
                                               await self.pingDevice(ip)
                                           })
-            probingNetwork = false
-            guard gen == generation else { return }
+            guard gen == generation, !proxyLoginRejected else { return }
             evaluate(probe: answers ? .answers : reached ? .silentReachable : .unreachable)
         }
     }
@@ -1130,7 +1160,9 @@ final class ProxyBridge: ObservableObject {
         case .active(_, let t): ports = t
         case .off, .local: break
         }
-        if s == .waiting, pausedOnCellular {
+        if state.isActive, proxyLoginRejected {
+            detail = SOCKSError.authenticationFailed
+        } else if s == .waiting, pausedOnCellular {
             detail = "On cellular, so the tunnel was closed to save data. It reconnects on Wi‑Fi."
                 +
                 (env
@@ -1167,6 +1199,45 @@ final class ProxyBridge: ObservableObject {
         )
     }
 
+    private func checkTCP(_ host: String, _ port: UInt16) async -> Bool {
+        guard !proxyLoginRejected else { return false }
+        // A pending retry after Stop must not silently switch to a direct probe.
+        guard proxy != nil || wiredPeer != nil || profile.socks?.enabled != true else { return false }
+        let gen = generation
+        let reply = await env.checkTCP(host, port, proxy)
+        if reply == .authenticationFailed {
+            proxyLoginFailed(gen: gen)
+        }
+        return reply == .answered
+    }
+
+    var proxyLoginRejected: Bool {
+        proxy?.loginRejected == true
+    }
+
+    private func proxyLoginFailed(gen: Int) {
+        guard gen == generation else { return }
+        proxy?.rejectLogin()
+        if memory.block != .proxyAuthentication {
+            memory.block = .proxyAuthentication
+            memory.blockMessage = SOCKSError.authenticationFailed
+            if let account = profile.socks?.account(for: profile.id) {
+                env.proxyKeychain.reject(account)
+            }
+            log(SOCKSError.authenticationFailed)
+            objectWillChange.send()
+            publishStatus()
+        }
+        // A rejected new connection says nothing about the network under an existing tunnel.
+        if state.isActive, tunnelCarriesTraffic || (controlRelay?.openCount ?? 0) > 0 {
+            return
+        }
+        generation += 1
+        teardown()
+        proxy = nil
+        setState(.error(SOCKSError.authenticationFailed))
+    }
+
     /// Whether a start looks for a port that moved: only where Tailscale can say the device is up.
     private var searchesPort: Bool {
         profile.providerID == MeshProvider.tailscale.rawValue
@@ -1188,8 +1259,9 @@ final class ProxyBridge: ObservableObject {
             else { return (profile, false) }
             usbPort = port
             log("the USB Mac finds RemotePairing on port \(port)")
-            return (profile, await env.checkTCP(profile.providerIP, port))
+            return (profile, await checkTCP(profile.providerIP, port))
         }
+        let proxy = self.proxy
         var p = profile
         /// A new address Tailscale gave its name that didn't answer at the known port: scanned
         /// instead of the old one, and taken only if the scan finds RemotePairing there.
@@ -1212,7 +1284,12 @@ final class ProxyBridge: ObservableObject {
             // ponytail: the handshake doesn't say which device it is; same-named iPhones can still swap.
             if let ip = HomeRule.newAddress(of: p.providerHostName, besides: p.providerIP, in: peers) {
                 let at = NWEndpoint.hostPort(host: .init(ip), port: .init(rawValue: p.remotePairingPort) ?? 49152)
-                if await env.answers(at) {
+                let reply = await env.answers(at, proxy)
+                if reply == .authenticationFailed {
+                    proxyLoginFailed(gen: gen)
+                    return (p, false)
+                }
+                if reply == .answered {
                     log("\(p.providerHostName) has a new address: \(p.providerIP) → \(ip)")
                     p.providerIP = ip
                     return (p, true)
@@ -1236,7 +1313,10 @@ final class ProxyBridge: ObservableObject {
         // Awaited twice above: a Stop or a restart meanwhile owns the state now.
         guard step("Looking for \(profile.displayName)'s RemotePairing port", gen: gen) else { return (p, false) }
         let port: UInt16
-        switch await env.findRemotePairingPort(ip) {
+        switch await env.findRemotePairingPort(ip, proxy) {
+        case .authenticationFailed:
+            proxyLoginFailed(gen: gen)
+            return (p, false)
         case .found(let found):
             port = found
             memory.clearScanPause()
@@ -1313,7 +1393,7 @@ final class ProxyBridge: ObservableObject {
         if pausedOnCellular {
             let gen = generation, ip = profile.providerIP, port = pairingPort
             Task {
-                guard await env.checkTCP(ip, port), gen == generation, pausedOnCellular else { return }
+                guard await checkTCP(ip, port), gen == generation, pausedOnCellular else { return }
                 log("its RemotePairing port answers again — re-announcing Bonjour record")
                 renewRecord()
             }
@@ -1340,7 +1420,7 @@ final class ProxyBridge: ObservableObject {
                     moved = await sharedPairingPort(wiredPeer).map {
                         $0 != pairingPort
                     } ?? false
-                } else if !(await env.checkTCP(ip, pairingPort)),
+                } else if !(await checkTCP(ip, pairingPort)),
                           profile.providerID == MeshProvider.tailscale.rawValue
                 {
                     if await pingDevice(ip) == .pong {
@@ -1517,7 +1597,10 @@ final class ProxyBridge: ObservableObject {
     private var saidLocalNetworkDenied = false
 
     private func answers(_ instance: String) async -> Bool {
-        await env.answers(.service(name: instance, type: profile.serviceType, domain: profile.domain, interface: nil))
+        await env.answers(
+            .service(name: instance, type: profile.serviceType, domain: profile.domain, interface: nil),
+            nil
+        ) == .answered
     }
 
     /// One line per decision at debug level (off by default): which signal decided.
@@ -1852,7 +1935,7 @@ final class ProxyBridge: ObservableObject {
             if let wiredPeer, let port = await sharedPairingPort(wiredPeer), gen == generation {
                 usbPort = port
             }
-            let answers = await env.checkTCP(ip, pairingPort)
+            let answers = await checkTCP(ip, pairingPort)
             lookingForPort = false
             answered(answers && gen == generation && status == .error && autoRetry)
         }

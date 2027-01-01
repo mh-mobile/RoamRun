@@ -29,6 +29,7 @@ enum StartReason: String, CaseIterable, Sendable {
 /// Why retrying stopped: an error that starting again can't fix.
 enum RetryBlock: String, CaseIterable, Sendable {
     case none
+    case proxyAuthentication // the SOCKS5 server rejected the saved login
     case needsAdmin // `log stream` needs an administrator account
     case pairingLost // remotepairingd doesn't recognize the device, or answers for another one
     case cliYieldedToOther // a `roamrun up` refused: another process has the device

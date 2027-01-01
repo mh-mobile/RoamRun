@@ -512,16 +512,19 @@ private func roundTrip(port: UInt16, sending chunks: [Data], expecting count: In
         .init(pid: 4242, cli: true, udid: udid, status: state.title, detail: "", ready: state == .ready,
               tunnelPorts: [], updated: .now, state: state.rawValue, wiredPeer: peer)
     }
-    #expect(CLI.doctorPath(entry(.waiting, udid: nil, peer: peer), saved: nil) == .usb(peer)) // no UDID learned yet
-    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: peer), saved: nil) == .usb(peer))
-    #expect(CLI.doctorPath(entry(.error, udid: nil, peer: peer), saved: nil) == .usb(peer))
-    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: nil), saved: nil) == .vpn)
-    #expect(CLI.doctorPath(entry(.local, udid: wiredUDID, peer: nil), saved: nil) == .onThisWiFi)
-    #expect(CLI.doctorPath(nil, saved: nil) == .vpn)
+    var phone = profile("iPhone", provider: "manual")
+    #expect(CLI.doctorPath(entry(.waiting, udid: nil, peer: peer), saved: phone) == .usb(peer)) // no UDID learned yet
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: peer), saved: phone) == .usb(peer))
+    #expect(CLI.doctorPath(entry(.error, udid: nil, peer: peer), saved: phone) == .usb(peer))
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: nil), saved: phone) == .vpn)
+    #expect(CLI.doctorPath(entry(.local, udid: wiredUDID, peer: nil), saved: phone) == .onThisWiFi)
+    #expect(CLI.doctorPath(nil, saved: phone) == .vpn)
     // Saved: checked while nothing runs; a bridge that runs is checked as it runs.
-    #expect(CLI.doctorPath(nil, saved: peer) == .usb(peer))
-    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: nil), saved: peer) == .vpn)
-    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: peer), saved: .init(host: "100.64.0.30")) == .usb(peer))
+    phone.wiredPeer = peer
+    #expect(CLI.doctorPath(nil, saved: phone) == .usb(peer))
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: nil), saved: phone) == .vpn)
+    phone.wiredPeer = .init(host: "100.64.0.30")
+    #expect(CLI.doctorPath(entry(.ready, udid: wiredUDID, peer: peer), saved: phone) == .usb(peer))
     // Checked with the share's own UDID, an answer is the shared device's: the line says so.
     let known = CLI.usbLine(via: peer.host, port: 49152, open: true, shared: nil)
     #expect(known == "USB via 100.64.0.20: RemotePairing port 49152 answers")

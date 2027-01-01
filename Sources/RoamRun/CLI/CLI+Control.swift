@@ -157,9 +157,10 @@ extension CLI {
             case .expected, .toProve: break
             }
             // Tried once from here: a pairing that connects nowhere isn't worth taking anywhere.
-            let check = DeviceSession(ip: profile.providerIP, port: profile.remotePairingPort, pairing: {
-                paired.pairing
-            })
+            let check = DeviceSession(ip: profile.providerIP, port: profile.remotePairingPort, id: profile.id,
+                                      socks: profile.socks, pairing: {
+                                          paired.pairing
+                                      })
             defer { check.close() }
             var unreached: String?
             do { try check.connect() } catch { unreached = "\(error)" }

@@ -1,5 +1,4 @@
-//! Connections to the device through an HTTP proxy's CONNECT, where one was named: for a machine that
-//! reaches the device no other way. Nothing here reads the environment: whoever wants a proxy names it.
+//! The Mac app passes a SOCKS5 route per connection. roamrunctl can name an HTTP proxy for the process.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -92,8 +91,28 @@ pub fn reach(ip: &str, port: u16, within: Duration) -> Result<TcpStream, String>
     }
 }
 
-/// As `reach`, for the library's own connections: without a proxy, exactly what it did before there was one.
-pub(crate) async fn dial(ip: &str, port: u16) -> Result<tokio::net::TcpStream, String> {
+pub(crate) struct Socks5<'a> {
+    pub server: (&'a str, u16),
+    pub login: Option<(&'a str, &'a str)>,
+}
+
+pub(crate) async fn dial(ip: &str, port: u16, socks: Option<&Socks5<'_>>) -> Result<tokio::net::TcpStream, String> {
+    if let Some(proxy) = socks {
+        use tokio_socks::{Error, tcp::Socks5Stream};
+        let socket = tokio::net::TcpStream::connect(proxy.server).await.map_err(|e| format!("SOCKS5 server: {e}"))?;
+        let stream = match proxy.login {
+            Some((user, password)) => Socks5Stream::connect_with_password_and_socket(socket, (ip, port), user, password).await,
+            None => Socks5Stream::connect_with_socket(socket, (ip, port)).await,
+        }.map_err(|e| match e {
+            Error::PasswordAuthFailure(_) | Error::AuthorizationRequired | Error::NoAcceptableAuthMethods =>
+                "SOCKS5 authentication failed".to_string(),
+            // Only a refusal from the device suggests that its RemotePairing port moved.
+            Error::ConnectionRefused => "Connection refused".to_string(),
+            _ => format!("SOCKS5: {e}"),
+        })?;
+        return Ok(stream.into_inner());
+    }
+
     let Some(proxy) = NAMED.get() else {
         return tokio::net::TcpStream::connect((ip, port)).await.map_err(|e| e.to_string());
     };
@@ -107,6 +126,32 @@ pub(crate) async fn dial(ip: &str, port: u16) -> Result<tokio::net::TcpStream, S
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[tokio::test]
+    async fn socks5_carries_control_and_tunnel_bytes_without_a_process_proxy() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = Socks5 { server: ("127.0.0.1", listener.local_addr().unwrap().port()), login: None };
+        for port in [49152_u16, 55000] {
+            let accept = async {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let mut hello = [0; 3];
+                client.read_exact(&mut hello).await.unwrap();
+                assert_eq!(hello, [5, 1, 0]);
+                client.write_all(&[5, 0]).await.unwrap();
+                let mut request = [0; 10];
+                client.read_exact(&mut request).await.unwrap();
+                let [hi, lo] = port.to_be_bytes();
+                assert_eq!(request, [5, 1, 0, 1, 192, 0, 2, 1, hi, lo]);
+                client.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 1, 42]).await.unwrap();
+            };
+            let dialed = async {
+                let mut stream = dial("192.0.2.1", port, Some(&proxy)).await.unwrap();
+                assert_eq!(stream.read_u8().await.unwrap(), 42);
+            };
+            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(accept, dialed) }).await.unwrap();
+        }
+    }
 
     /// A proxy that answers one CONNECT with `status`, and then gives back what it is sent.
     fn proxy(status: &'static str) -> (Proxy, std::thread::JoinHandle<String>) {

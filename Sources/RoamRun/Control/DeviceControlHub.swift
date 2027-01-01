@@ -112,10 +112,11 @@ final class DeviceControlHub: @unchecked Sendable {
         var ip: String
         var port: UInt16
         var udid: String
+        var socks: SOCKSSettings? = nil
 
         /// The same device at the same place: what a connection is to.
         func reaches(_ other: Target) -> Bool {
-            ip == other.ip && port == other.port && udid
+            ip == other.ip && port == other.port && socks == other.socks && udid
                 .caseInsensitiveCompare(other.udid) == .orderedSame // a UDID is one, however it is spelled
         }
     }
@@ -362,7 +363,13 @@ final class DeviceControlHub: @unchecked Sendable {
 
     /// `open` makes the session for a device; tests give stand-ins, and a key of their own.
     init(directory: URL, key: @escaping Key, open: @escaping Opener = { target, pairing, said in
-        let session = DeviceSession(ip: target.ip, port: target.port, pairing: pairing)
+        let session = DeviceSession(
+            ip: target.ip,
+            port: target.port,
+            id: target.id,
+            socks: target.socks,
+            pairing: pairing
+        )
         session.onEvent = said
         return session
     }) {
@@ -474,6 +481,7 @@ final class DeviceControlHub: @unchecked Sendable {
         var udid: String?
         /// The other saved devices' UDIDs and names: a device already saved isn't saved twice.
         var others: [(udid: String, name: String)] = []
+        var socks: SOCKSSettings? = nil
     }
 
     /// What a pairing that came in is to this request.
@@ -591,9 +599,15 @@ final class DeviceControlHub: @unchecked Sendable {
                             "\(paired.name) paired, and it isn't “\(device.name)” as that is saved here (another UDID). Nothing was saved, and what was saved for “\(device.name)” is as it was; the pairing just made can be removed on \(paired.name), in Settings. If “\(device.name)” is that device now, remove it here and add it again."
                         )
                 case .toProve:
-                    let check = DeviceSession(ip: device.ip, port: device.port, pairing: {
-                        paired.pairing
-                    })
+                    let check = DeviceSession(
+                        ip: device.ip,
+                        port: device.port,
+                        id: device.id,
+                        socks: device.socks,
+                        pairing: {
+                            paired.pairing
+                        }
+                    )
                     defer { check.close() }
                     do { try check.connect() } catch {
                         let port = "\(error)".hasPrefix("RemotePairing port: Connection refused")
@@ -607,7 +621,14 @@ final class DeviceControlHub: @unchecked Sendable {
                 }
                 // Named by the UDID the device is saved under, as it is spelled there; or by its own.
                 let udid = device.udid ?? paired.udid
-                let target = Target(id: device.id, name: device.name, ip: device.ip, port: device.port, udid: udid)
+                let target = Target(
+                    id: device.id,
+                    name: device.name,
+                    ip: device.ip,
+                    port: device.port,
+                    udid: udid,
+                    socks: device.socks
+                )
                 // Saved, or cancelled: whichever came first, under the one lock. Held from now on,
                 // also when the list of saved devices doesn't have its UDID yet.
                 try lock.withLock {

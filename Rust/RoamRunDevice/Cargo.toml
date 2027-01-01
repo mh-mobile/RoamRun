@@ -20,6 +20,7 @@ plist = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "time", "fs"] }
 # tokio's own already: what a listening socket takes.
 socket2 = "0.6"
+tokio-socks = "0.5.3"
 uuid = { version = "1", features = ["v4"] }
 # An .ipa is checked with these: both are idevice's own already.
 async_zip = { version = "=0.0.18", features = ["deflate"] }

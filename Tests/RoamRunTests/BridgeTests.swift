@@ -37,16 +37,16 @@ extension TimingSensitive.RelayOnLocalhost {
         var p = inertProfile("Before")
         p.providerHostName = "phone"
         var env = inertEnv(record: record, watcher: watcher)
-        env.checkTCP = { _, _ in
+        env.checkTCP = { _, _, _ in
             checks.bump()
             await gate.wait()
-            return false
+            return .unreachable
         }
         env.listDevices = {
             [MeshDevice(id: "phone", name: "phone", os: "iOS", ips: ["127.0.0.2"], online: true)]
         }
-        env.answers = { _ in
-            true
+        env.answers = { _, _ in
+            .answered
         }
         let bridge = ProxyBridge(profile: p, statusDir: dir, statusLive: { _ in
             true
@@ -622,17 +622,17 @@ func aNewAddressAndPortAreFoundTogether(scanFinds: Bool) async {
     e.localNetworkDenied = {
         false
     }
-    e.checkTCP = { _, _ in
-        reachable
+    e.checkTCP = { _, _, _ in
+        reachable ? .answered : .unreachable
     }
     e.checkWiredTCP = { _, _, _ in
         reachable
     }
-    e.findRemotePairingPort = { _ in
+    e.findRemotePairingPort = { _, _ in
         .notFound
     }
-    e.answers = { _ in
-        false
+    e.answers = { _, _ in
+        .unreachable
     }
     e.isOnLAN = { _ in
         false
@@ -694,6 +694,78 @@ func aNewAddressAndPortAreFoundTogether(scanFinds: Bool) async {
     })[p.id] == nil)
 }
 
+@MainActor @Test func socksBridgeUsesOneProxyForRemoteProbesAndLeavesBonjourLocal() async throws {
+    guard #available(macOS 14, *) else { return }
+    var p = profile("Phone", host: "phone")
+    p.udid = "00008130-000D00000000D004"
+    p.providerIP = "192.0.2.1"
+    p.socks = SOCKSSettings(host: "proxy.invalid", port: 1080)
+    let rig = Rig(p)
+    defer { rig.done() }
+    let w = rig.world
+    w.advert = "nearby"
+    w.peers = [MeshDevice(id: "phone", name: "phone", os: "iOS", ips: ["192.0.2.2"], online: true)]
+    w.ping = .pong
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.status == .error && rig.bridge.profile.providerIP == p.providerIP)
+    #expect(w.scannedHost == "192.0.2.2")
+    #expect(w.localProbes == 1 && w.probes.count == 3)
+    let route = try #require(w.probes.first)
+    #expect(w.probes.allSatisfy {
+        $0 === route
+    })
+}
+
+@MainActor @Test(arguments: [true, false])
+func socksLoginRejectionStopsScansAndRetries(duringScan: Bool) async {
+    guard #available(macOS 14, *) else { return }
+    var p = profile("Phone")
+    p.providerIP = "192.0.2.1"
+    p.socks = SOCKSSettings(host: "proxy.invalid", port: 1080)
+    let rig = Rig(p)
+    defer { rig.done() }
+    rig.world.ping = .pong
+    rig.world.rejectProxyLogin = !duringScan
+    rig.world.scan = .authenticationFailed
+    await rig.bridge.start(.manual)
+    #expect(rig.entry()?.detail == SOCKSError.authenticationFailed && !rig.bridge.autoRetry)
+    #expect(rig.world.scans == (duringScan ? 1 : 0))
+    await rig.bridge.start(.retry)
+    #expect(rig.world.portChecks == 1)
+    rig.world.rejectProxyLogin = false
+    rig.world.answering.insert(p.providerIP)
+    await rig.bridge.start(.manual)
+    #expect(rig.bridge.state.isActive && rig.bridge.autoRetry)
+}
+
+@MainActor @Test(arguments: [errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed])
+func socksKeychainRefusalWaitsForManualRetry(_ status: OSStatus) async throws {
+    guard #available(macOS 14, *) else { return }
+    var p = profile("Phone")
+    p.providerIP = "192.0.2.1"
+    p.socks = SOCKSSettings(host: "proxy.invalid", port: 1080, credentialID: UUID())
+    let reads = Counter()
+    let login = try JSONEncoder().encode(SOCKSLogin(username: "test", password: "fake"))
+    let store = SOCKSKeychain(read: { _ in
+        reads.bump()
+        return reads.value == 1 ? (status, nil) : (errSecSuccess, login)
+    })
+    let rig = Rig(p, proxyKeychain: store)
+    defer { rig.done() }
+    rig.world.answering = [p.providerIP]
+    await rig.bridge.start(.restore)
+    #expect(rig.bridge.status == .error && rig.world.portChecks == 0)
+    await rig.bridge.start(.retry)
+    if status != errSecInteractionNotAllowed {
+        #expect(!rig.bridge.autoRetry && reads.value == 1)
+        let account = try #require(p.socks?.account(for: p.id))
+        #expect(throws: SOCKSError.self) { try store.load(account) }
+        #expect(reads.value == 1)
+        await rig.bridge.start(.manual)
+    }
+    #expect(rig.bridge.state.isActive && reads.value == 2)
+}
+
 @MainActor @Test func aBridgeWithNoLANAddressSaysSoOnAnInertEnv() async {
     let dir = scratchDir()
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -718,13 +790,13 @@ func aWiredBridgeUsesOnlyItsSelectedUSBRoute(reachable: Bool, saved: Bool) async
     defer { try? FileManager.default.removeItem(at: dir) }
     let record = FakeRecord(), watcher = FakeWatcher()
     var env = inertEnv(record: record, watcher: watcher)
-    env.checkTCP = { _, _ in
+    env.checkTCP = { _, _, _ in
         Issue.record("Probed the phone's VPN in USB mode")
-        return true
+        return .answered
     }
-    env.answers = { _ in
+    env.answers = { _, _ in
         Issue.record("Checked Wi-Fi discovery in USB mode")
-        return true
+        return .answered
     }
     env.isOnLAN = { _ in
         Issue.record("Used Wi-Fi home detection in USB mode")
@@ -735,6 +807,7 @@ func aWiredBridgeUsesOnlyItsSelectedUSBRoute(reachable: Bool, saved: Bool) async
         return []
     }
     var p = inertProfile("Wired")
+    p.socks = SOCKSSettings(host: "unused.invalid", port: 1080)
     let pairingPort = p.remotePairingPort
     env.checkWiredTCP = { peer, udid, port in
         #expect(peer.host == "127.0.0.1" && udid == phoneA && port == pairingPort)
@@ -1199,6 +1272,10 @@ private final class World: @unchecked Sendable {
     var onLAN = false
     var cli = false
     var lan: String? = "127.0.0.1"
+    var advert: String?
+    var localProbes = 0
+    var probes: [SOCKSProxy] = []
+    var rejectProxyLogin = false
     var advertAnswers = false
     var pathChecks = 0, portChecks = 0
     var scan = ReachabilityProbe.PortScan.notFound
@@ -1219,7 +1296,8 @@ private final class World: @unchecked Sendable {
     init(
         _ given: DeviceProfile = inertProfile("iPhone"),
         memory: DeviceMemory = DeviceMemory(),
-        keepPort: Bool = false
+        keepPort: Bool = false,
+        proxyKeychain: SOCKSKeychain = .shared
     ) {
         var p = given
         if !keepPort {
@@ -1227,15 +1305,22 @@ private final class World: @unchecked Sendable {
         } // `given` may be one another rig runs
         var e = inertEnv(record: record, watcher: watcher)
         let w = world
+        e.proxyKeychain = proxyKeychain
         e.now = {
             w.now
         }
         e.lanIPv4 = {
             w.lan
         }
-        e.checkTCP = { host, _ in
+        e.checkTCP = { host, _, proxy in
+            if let proxy {
+                w.probes.append(proxy)
+            }
             w.portChecks += 1
-            return w.answering.contains(host)
+            if proxy != nil && w.rejectProxyLogin {
+                return .authenticationFailed
+            }
+            return w.answering.contains(host) ? .answered : .unreachable
         }
         e.ping = { _ in
             w.ping
@@ -1247,7 +1332,10 @@ private final class World: @unchecked Sendable {
         e.cliRunning = {
             w.cli
         }
-        e.findRemotePairingPort = { host in
+        e.findRemotePairingPort = { host, proxy in
+            if let proxy {
+                w.probes.append(proxy)
+            }
             w.scans += 1
             w.scannedHost = host
             return w.scan
@@ -1255,8 +1343,17 @@ private final class World: @unchecked Sendable {
         e.listDevices = {
             w.peers
         }
-        e.answers = { _ in
-            w.advertAnswers
+        e.recentAdvert = { _, _ in
+            w.advert
+        }
+        e.answers = { endpoint, proxy in
+            if case .service = endpoint {
+                #expect(proxy == nil)
+                w.localProbes += 1
+            } else if let proxy {
+                w.probes.append(proxy)
+            }
+            return w.advertAnswers ? .answered : .unreachable
         }
         bridge = ProxyBridge(profile: p, statusDir: dir, statusLive: { _ in
             true
@@ -1377,10 +1474,15 @@ func aFruitlessScanIsNotRepeatedSoonOnThisBridge(_ result: ReachabilityProbe.Por
 }
 
 /// A device added by its IP address is never scanned by a start: its error names what does, on cellular too.
-@MainActor @Test(arguments: [true, false])
-func aDeviceAddedByAddressIsToldWhatFindsItsPort(onCellular: Bool) async {
+@MainActor @Test(arguments: [true, false], [true, false])
+func aDeviceAddedByAddressIsToldWhatFindsItsPort(onCellular: Bool, viaSOCKS: Bool) async {
     var p = inertProfile("iPhone")
     p.providerID = MeshProvider.manual.rawValue
+    if viaSOCKS {
+        guard #available(macOS 14, *) else { return }
+        p.providerIP = "192.0.2.1"
+        p.socks = SOCKSSettings(host: "proxy.invalid", port: 1080)
+    }
     let rig = Rig(p)
     defer { rig.done() }
     rig.world.answering = []
@@ -1389,6 +1491,7 @@ func aDeviceAddedByAddressIsToldWhatFindsItsPort(onCellular: Bool) async {
     await rig.bridge.start(.retry)
     #expect(rig.world.scans == 0)
     let detail = rig.entry()?.detail ?? ""
+    #expect(detail.contains("via SOCKS5") == viaSOCKS)
     #expect(detail
         .contains("Find RemotePairing Port in the app; for a bridge in Terminal, then `roamrun down iPhone` and")
         && !detail.contains("scans now"))
@@ -1744,6 +1847,49 @@ private func speakingDevice(onIPv6Loopback port: UInt16) -> Int32 {
 }
 
 extension TimingSensitive.RelayOnLocalhost {
+    @MainActor @Test func socksRejectionDuringDebuggingDoesNotIndicateCellular() async throws {
+        guard #available(macOS 14, *) else { return }
+        let port = freeBase(in: 39620 ... 39699)
+        let proxy = try TestSOCKS(echoTunnel: port)
+        var p = profile("Phone", provider: "manual")
+        p.providerIP = "192.0.2.1"
+        p.socks = SOCKSSettings(host: "127.0.0.1", port: await proxy.server.start())
+        let rig = Rig(p)
+        defer { rig.done()
+            proxy.server.stop()
+        }
+        rig.world.answering = [p.providerIP]
+        await rig.bridge.start(.manual)
+        rig.watcher.subscribers[rig.id]?.onPort(port, "127.0.0.1")
+        try #require(await eventuallyOnMain {
+            rig.bridge.tunnelRelayPorts.contains(port)
+        })
+        let tunnel = NWConnection(host: "127.0.0.1", port: .init(rawValue: port)!, using: .tcp)
+        tunnel.start(queue: .global())
+        defer { tunnel.cancel() }
+        try #require(await eventuallyOnMain {
+            rig.bridge.tunnelCarriesTraffic
+        })
+        rig.bridge.setLinkForTests(.wifi)
+        rig.world.rejectProxyLogin = true
+        rig.world.now += 40
+        rig.bridge.tick()
+        try #require(await eventuallyOnMain {
+            rig.bridge.proxyLoginRejected
+        })
+        rig.world.now += 61
+        rig.bridge.tick()
+        #expect(rig.world.portChecks == 2 && rig.bridge.link == .wifi)
+        #expect(rig.bridge.tunnelCarriesTraffic && !rig.bridge.autoRetry)
+        #expect(rig.entry()?.detail == SOCKSError.authenticationFailed)
+        tunnel.cancel()
+        try #require(await eventuallyOnMain {
+            !rig.bridge.tunnelCarriesTraffic
+        })
+        rig.bridge.tick()
+        #expect(rig.bridge.status == .error && !rig.bridge.autoRetry)
+    }
+
     /// A device without a saved UDID isn't learned under a taken name: it is asked for again though a channel is
     /// open, but not under a tunnel in use, and nor is its port looked at more often while paused on cellular.
     @MainActor @Test func aBridgeWithoutAUDIDAsksForItsTakenNameAgain() async {

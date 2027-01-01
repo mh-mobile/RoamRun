@@ -133,8 +133,12 @@ struct DeviceDetailView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Connection").font(.headline)
-                    Text(WiredRoute.name(profile.wiredPeer, mac: coordinator.macName))
-                        .foregroundStyle(.secondary)
+                    if let settings = profile.socks, settings.enabled, profile.wiredPeer == nil {
+                        Text("SOCKS5 via \(settings.endpoint)").foregroundStyle(.secondary)
+                    } else {
+                        Text(WiredRoute.name(profile.wiredPeer, mac: coordinator.macName))
+                            .foregroundStyle(.secondary)
+                    }
                     if let run = WiredRoute.thisRun(external, saved: profile.wiredPeer, mac: coordinator.macName) {
                         Text(run)
                             .font(.callout)
@@ -410,6 +414,9 @@ private struct StatusCard: View {
     }
 
     private func message(for status: BridgeStatus) -> String {
+        if external?.detail.contains(SOCKSError.authenticationFailed) ?? bridge.proxyLoginRejected {
+            return SOCKSError.authenticationFailed
+        }
         if let peer = coordinator.wiredPeer(for: profile.id) {
             let host = coordinator.macName(for: peer)
             switch status {
@@ -487,12 +494,11 @@ private struct ConnectionPath: View {
 
     var body: some View {
         let linked = status == .ready || status == .preparing
+        let path = wiredHost == nil && profile.socks?.enabled == true ? "SOCKS5" :
+            (wiredHost != nil || profile.providerID == MeshProvider.tailscale.rawValue ? "Tailscale" : "Mesh VPN")
         HStack(spacing: 0) {
             node("laptopcomputer", "This Mac", active: status != .off)
-            link(
-                active: linked,
-                label: wiredHost != nil || profile.providerID == MeshProvider.tailscale.rawValue ? "Tailscale" : "Mesh VPN"
-            )
+            link(active: linked, label: path)
             if let wiredHost {
                 node("laptopcomputer", wiredHost, active: linked)
                 link(active: linked, label: "USB")
@@ -506,7 +512,7 @@ private struct ConnectionPath: View {
             "This Mac through Tailscale to \($0), then USB to \(profile.displayName)"
         }
             ??
-            "This Mac to \(profile.displayName) over \(profile.providerID == MeshProvider.tailscale.rawValue ? "Tailscale" : "the mesh VPN")")
+            "This Mac to \(profile.displayName) over \(path)")
         .accessibilityValue(linked ? "Connected" : status == .local ? "Not needed: on this Mac's Wi‑Fi" :
             "Not connected")
     }

@@ -35,6 +35,9 @@ bounded.
   device's UDID included, goes to that Mac unless the connection leaves by a VPN
   interface with a Tailscale address (100.64.0.0/10): with Tailscale off, its address
   is dialed on the local network, where another machine could answer.
+- **SOCKS5** sends [credentials in cleartext](https://datatracker.ietf.org/doc/html/rfc1929#section-3).
+  Use a local proxy or an encrypted connection to it. To delete the saved login
+  from Keychain, set authentication to **None** and save.
 - **Four commands take a connection from another host, each only while it runs:**
   `roamrun pair introduce`, from the device's LAN, and `roamrun pair xcode --with`,
   `roamrun pair control --with` and `roamrun share --allow`, from one Mac of the tailnet

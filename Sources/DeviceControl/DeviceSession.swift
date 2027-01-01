@@ -68,6 +68,8 @@ public final class DeviceSession: @unchecked Sendable {
         return true
     }
 
+    public typealias SOCKS5 = (host: String, port: UInt16, login: (username: String, password: String)?)
+    private let proxy: @Sendable () throws -> SOCKS5?
     private let ip: String, port: UInt16
     /// The pairing itself, read each time a connection is made (never on the caller's thread:
     /// it may have to be unsealed first).
@@ -89,8 +91,12 @@ public final class DeviceSession: @unchecked Sendable {
     private var leaving = false
     /// Said as things happen (opened, tried again, reopened), for whoever shows or logs it.
     public var onEvent: (@Sendable (String) -> Void)?
+    public var onProxyRejection: (@Sendable () -> Void)?
 
-    public init(ip: String, port: UInt16, pairing: @escaping @Sendable () throws -> Data) {
+    public init(ip: String, port: UInt16, proxy: @escaping @Sendable () throws -> SOCKS5? = {
+        nil
+    }, pairing: @escaping @Sendable () throws -> Data) {
+        self.proxy = proxy
         self.ip = ip
         self.port = port
         self.pairing = pairing
@@ -509,14 +515,26 @@ public final class DeviceSession: @unchecked Sendable {
             refused = !"\(error)".hasPrefix(Self.stopped)
             throw Failure.notBegun("\(error)")
         }
-        guard let opened = pairing.withUnsafeBytes({
-            rr_device_open(ip, port, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, &error)
+        let route: SOCKS5?
+        do { route = try proxy() } catch {
+            throw Failure.notBegun(error.localizedDescription)
+        }
+        guard let opened = pairing.withUnsafeBytes({ bytes -> OpaquePointer? in
+            let data = bytes.bindMemory(to: UInt8.self).baseAddress
+            guard let route else { return rr_device_open(ip, port, data, bytes.count, &error) }
+            return rr_device_open_socks5(ip, port, data, bytes.count, route.host, route.port,
+                                         route.login?.username, route.login?.password, &error)
         }) else {
             defer { rr_string_free(error) }
             let why = error.map {
                 String(cString: $0)
             } ?? "can't open"
             // By how the library's own words begin: nothing the other side wrote comes first.
+            if route != nil, why.hasPrefix("RemotePairing port: ") || why.hasPrefix("tunnel port "),
+               why.hasSuffix(": SOCKS5 authentication failed")
+            {
+                onProxyRejection?()
+            }
             refused = why.hasPrefix(Self.refusal) || why.hasPrefix(Self.unchecked)
             another = why.hasPrefix(Self.notTheDevice)
             throw Failure.notBegun(why)

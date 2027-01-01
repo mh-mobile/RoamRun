@@ -584,15 +584,21 @@ final class AppCoordinator: ObservableObject {
     }
 
     /// The device's RemotePairing port now, searched for and waited on by the thread that asked.
-    nonisolated private static func portNow(at host: String) -> UInt16? {
+    nonisolated private static func portNow(at host: String, for profile: DeviceProfile) -> UInt16? {
         final class Found: @unchecked Sendable { var port: UInt16? }
         let found = Found()
         let done = DispatchSemaphore(value: 0)
         Task.detached {
-            if case .found(let port) = await ReachabilityProbe.findRemotePairingPort(host: host) {
+            defer { done.signal() }
+            var target = profile
+            target.providerIP = host
+            let proxy: SOCKSProxy?
+            do { proxy = try await target.socks?.proxy(for: target) } catch {
+                return // Keep the original failure. Never scan directly if the route couldn't be made.
+            }
+            if case .found(let port) = await ReachabilityProbe.findRemotePairingPort(host: host, proxy: proxy) {
                 found.port = port
             }
-            done.signal()
         }
         done.wait()
         return found.port
@@ -753,7 +759,7 @@ final class AppCoordinator: ObservableObject {
             name: p.displayName,
             ip: at.ip,
             port: at.port,
-            udid: p.udid ?? udid
+            udid: p.udid ?? udid, socks: p.socks
         ) // as it is spelled here, when known
         var device = given
         // Tried, the device saved, the pairing sealed, the file removed — in that order, each only
@@ -764,7 +770,7 @@ final class AppCoordinator: ObservableObject {
             // The file carries the port the device had when it was made, and that changes when the
             // device restarts. A device not saved here has no page to find it from: it is looked
             // for now, at the address the file names, and the pairing tried there.
-            guard place.isNew || fresh, Self.portMoved("\(error)"), let port = Self.portNow(at: target.ip),
+            guard place.isNew || fresh, Self.portMoved("\(error)"), let port = Self.portNow(at: target.ip, for: p),
                   port != target.port else { return .failure(.init("\(error)")) }
             target.port = port
             device.remotePairingPort = port
@@ -973,6 +979,7 @@ final class AppCoordinator: ObservableObject {
         // Only once the list without it is saved: refused, it is back at the next start, and needs its pairing.
         if persist(), let removed {
             forgetControlPairing(removed)
+            removeProxyLogin(removed.socks?.account(for: id))
         }
     }
 
@@ -1006,21 +1013,35 @@ final class AppCoordinator: ObservableObject {
         })?.name ?? peer.host
     }
 
-    /// Saves the route, then moves a running bridge to it, a Terminal one once it has stopped. `shown`: the bridge
-    /// Manage takes over, as the page showed it. The app's then starts even if that one has ended meanwhile, and
-    /// nothing is done if another route runs by now.
-    func setConnection(_ id: UUID, via peer: WiredPeer?, takingOver shown: StatusFile.Entry? = nil) async -> String? {
+    /// Manage takes over the route that was shown, keeping the saved proxy. Only the settings sheet edits it.
+    func setConnection(_ id: UUID, via peer: WiredPeer?, draft: SOCKSDraft? = nil,
+                       takingOver shown: StatusFile.Entry? = nil) async -> String?
+    {
         guard Snapshot.path == nil,
               Snapshot.fakeProfiles == nil else { return "Connections are disabled in this preview." }
         guard !changingConnections.contains(id) else {
             return "This device's connection is already being changed. Try again when that has finished."
         }
-        guard profile(id) != nil else { return "This device is no longer available." }
+        guard let current = profile(id) else { return "This device is no longer available." }
         if let peer {
             guard WiredShare.isTailnetIPv4(peer.host) else { return "Choose the USB Mac's Tailscale IPv4 address." }
         }
         changingConnections.insert(id)
         defer { changingConnections.remove(id) }
+        let settings: SOCKSSettings?
+        do {
+            settings = if let draft {
+                try await draft.prepare(for: current)
+            } else {
+                current.socks
+            }
+        } catch {
+            return error.localizedDescription
+        }
+        var savedConnection = false
+        defer {
+            removeProxyLogin(SOCKSKeychain.unusedLogin(for: current, replacingWith: settings, saved: savedConnection))
+        }
         // Before anything may rebuild the bridge: a new one reads as off.
         let on = bridges[id].map {
             $0.state != .off
@@ -1049,18 +1070,19 @@ final class AppCoordinator: ObservableObject {
             }
         }
         var start = on || shown != nil
-        // Saved before anything stops: a save that fails leaves what runs running.
-        profiles[index].wiredPeer = peer
-        guard persist() else {
-            // By id: persist() may have put another list in place.
-            if let index = profiles.firstIndex(where: {
-                $0.id == id
-            }) {
-                profiles[index].wiredPeer = previous
-            }
-            return Self.saveFailedWarning
+        // Device control follows profiles. Publish the new route only after it is saved.
+        var proposed = profiles
+        proposed[index].wiredPeer = peer
+        if draft != nil {
+            proposed[index].socks = settings
         }
+        guard persist(proposed: proposed) else { return Self.saveFailedWarning }
         guard let saved = profile(id) else { return "This device is no longer saved." }
+        savedConnection = true
+        // Editing the control proxy doesn't change a bridge through the same USB share.
+        if shown == nil, let peer, peer == previous, wiredPeer(for: id) == peer {
+            return nil
+        }
         // Before the wait: whatever starts the bridge meanwhile starts it on the new route.
         bridges[id]?.stop()
         install(newBridge(saved))
@@ -1090,8 +1112,18 @@ final class AppCoordinator: ObservableObject {
         if start {
             startBridge(updated)
         }
-        logStore.log("connection set to \(peer.map { "USB via " + $0.host } ?? "the device's VPN")", device: id)
+        let vpn = saved.socks?.enabled == true ? "SOCKS5" : "the device's VPN"
+        logStore.log("connection set to \(peer.map { "USB via " + $0.host } ?? vpn)", device: id)
         return nil
+    }
+
+    private func removeProxyLogin(_ account: String?) {
+        guard let account else { return }
+        Task {
+            if !(await SOCKSKeychain.shared.remove(account)) {
+                launchWarning = "Couldn't remove an old RoamRun SOCKS5 login from Keychain."
+            }
+        }
     }
 
     func startBridge(_ profile: DeviceProfile) {
@@ -1354,10 +1386,19 @@ final class AppCoordinator: ObservableObject {
     @discardableResult
     func scanRemotePairingPort(_ profile: DeviceProfile) async -> String {
         let host = profile.providerIP
+        let proxy: SOCKSProxy?
+        do {
+            proxy = try await profile.socks?.proxy(for: profile)
+        } catch {
+            return error.localizedDescription
+        }
         logStore.log("\"\(profile.displayName)\": scanning \(host) for its RemotePairing port", device: profile.id)
         let found: UInt16
         // Asked for and watched: time enough for every port even on a host that drops probes.
-        switch await ReachabilityProbe.findRemotePairingPort(host: host, limit: .seconds(120)) {
+        switch await ReachabilityProbe.findRemotePairingPort(host: host, limit: .seconds(120), proxy: proxy) {
+        case .authenticationFailed:
+            logStore.log(SOCKSError.authenticationFailed, device: profile.id)
+            return SOCKSError.authenticationFailed
         case .found(let port):
             found = port
             controlScanMisses[profile.id] = nil
@@ -1524,7 +1565,7 @@ final class AppCoordinator: ObservableObject {
 
     private func controlTarget(_ p: DeviceProfile) -> DeviceControlHub.Target? {
         controlUDID(p).map {
-            .init(id: p.id, name: p.displayName, ip: p.providerIP, port: p.remotePairingPort, udid: $0)
+            .init(id: p.id, name: p.displayName, ip: p.providerIP, port: p.remotePairingPort, udid: $0, socks: p.socks)
         }
     }
 
@@ -1733,23 +1774,28 @@ final class AppCoordinator: ObservableObject {
                 controlUDID(p).map {
                     ($0, p.displayName)
                 }
-            }
+            },
+            socks: profile.socks
         )
         Task {
             // Without a UDID the pairing has to open a connection at the device's address to be
             // kept: found out before the user is asked to enter a code, not after.
-            if request.udid == nil, !(await ReachabilityProbe.checkTCP(
-                host: request.ip,
-                port: request.port,
-                timeout: 4
-            )) {
-                guard controlPairing?.attempt == pairing.attempt else { return }
-                controlPairing?
-                    .step =
-                    .failed(
-                        "“\(request.name)” doesn't answer at \(request.ip):\(request.port), where the pairing would be checked. Is its VPN on and its screen unlocked? If it restarted, Technical details › Find RemotePairing Port."
-                    )
-                return
+            if request.udid == nil {
+                do {
+                    let proxy = try await request.socks?.proxy(for: profile, retry: true)
+                    let reply = await ReachabilityProbe.probe(host: request.ip, port: request.port, proxy: proxy)
+                    guard controlPairing?.attempt == pairing.attempt else { return }
+                    guard reply == .answered else {
+                        controlPairing?
+                            .step = .failed(reply == .authenticationFailed ? SOCKSError.authenticationFailed :
+                                "“\(request.name)” doesn't answer at \(request.ip):\(request.port), where the pairing would be checked. Is its VPN on and its screen unlocked? If it restarted, Technical details › Find RemotePairing Port.")
+                        return
+                    }
+                } catch {
+                    guard controlPairing?.attempt == pairing.attempt else { return }
+                    controlPairing?.step = .failed(error.localizedDescription)
+                    return
+                }
             }
             guard controlPairing?.attempt == pairing.attempt else { return } // dismissed meanwhile
             deviceControl.pair(request, as: Self.controlHostName, attempt: pairing.attempt) { step in
@@ -1936,14 +1982,18 @@ final class AppCoordinator: ObservableObject {
     /// Saves the device list; a failed write would lose changes at the next launch, so say so.
     /// false: the list couldn't be saved (it is said in the window too).
     @discardableResult
-    private func persist() -> Bool {
+    private func persist(proposed: [DeviceProfile]? = nil) -> Bool {
         guard Snapshot.fakeProfiles == nil else { return true } // screenshot mode's fake devices never reach disk
         defer { syncDeviceControl() }
-        if let saved = store.save(base: savedProfiles, wanted: profiles) {
+        let requested = proposed ?? profiles
+        if let saved = store.save(base: savedProfiles, wanted: requested) {
             savedProfiles = saved
             pruning.isOn = true // written and read back: the list is whole
-            if saved != profiles { // `roamrun up` had saved a newer endpoint, or devices we never read came back
-                let mine = Dictionary(profiles.map {
+            if saved != profiles {
+                profiles = saved
+            }
+            if saved != requested { // Only changes merged from disk need a rebuild here.
+                let mine = Dictionary(requested.map {
                     ($0.id, $0)
                 }, uniquingKeysWith: { a, _ in
                     a
@@ -1954,7 +2004,6 @@ final class AppCoordinator: ObservableObject {
                         $0 != p
                     } ?? false
                 }
-                profiles = saved
                 rebuild(stale)
                 // Kept from disk rather than dropped (the list we started from was unreadable): they need bridges.
                 for p in saved where bridges[p.id] == nil {

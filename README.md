@@ -122,6 +122,9 @@ same device on Tailscale (or enter an address), and give it a name.
   <img src="docs/images/menu.png" width="260" alt="Menu bar menu">
 </p>
 
+On macOS 14 or later, enable **Use SOCKS5 proxy** in the device’s **Connection › Change…**
+settings to route both wireless bridging and device control through the proxy.
+
 ### 4. Start the bridge
 
 RoamRun calls its connection to the device a *bridge*. Press **Start Bridge** and wait for one of

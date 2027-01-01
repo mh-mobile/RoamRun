@@ -103,6 +103,8 @@ Xcode 27 と iOS 27 なら、同じ Wi-Fi 上でもペアリングできます�
   <img src="docs/images/menu.png" width="260" alt="メニューバーのメニュー">
 </p>
 
+macOS 14 以降では、デバイスの **Connection › Change…** で **Use SOCKS5 proxy** をオンにすると、無線ブリッジとデバイス操作の両方にプロキシを使えます。
+
 ### 4. ブリッジを始める
 
 RoamRun では、デバイスへのつながりを「ブリッジ」と呼びます。**Start Bridge** を押して、次のどちらかが出るまで待ちます。

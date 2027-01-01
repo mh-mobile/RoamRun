@@ -107,6 +107,8 @@ struct DeviceProfile: Identifiable, Codable, Equatable {
     var deviceType: String?
     /// The Mac sharing this device over USB; nil uses the device's own VPN.
     var wiredPeer: WiredPeer? = nil
+    /// Optional SOCKS5 proxy for the device VPN route.
+    var socks: SOCKSSettings? = nil
 
     var symbol: String {
         Self.symbol(for: deviceType)
@@ -272,7 +274,7 @@ enum BridgeStatus: String, CaseIterable {
 extension DeviceProfile {
     private enum CodingKeys: String, CodingKey {
         case id, displayName, instanceName, serviceType, domain, remotePairingPort, bonjourHost, txt
-        case providerID, providerHostName, providerIP, udid, deviceType, wiredPeer
+        case providerID, providerHostName, providerIP, udid, deviceType, wiredPeer, socks
     }
 
     init(from decoder: Decoder) throws {
@@ -292,6 +294,7 @@ extension DeviceProfile {
         udid = try c.decodeIfPresent(String.self, forKey: .udid)
         deviceType = try c.decodeIfPresent(String.self, forKey: .deviceType)
         wiredPeer = try c.decodeIfPresent(WiredPeer.self, forKey: .wiredPeer)
+        socks = try c.decodeIfPresent(SOCKSSettings.self, forKey: .socks)
     }
 }
 

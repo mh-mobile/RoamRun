@@ -354,6 +354,15 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     #expect(CLI.tailscaleNeeded(phone, live: entry(.ready), checkAll: false))
     #expect(CLI.tailscaleNeeded(phone, live: nil, checkAll: true))
     #expect(!CLI.tailscaleNeeded(phone, live: nil, checkAll: false))
+    var proxied = phone
+    proxied.socks = SOCKSSettings(host: "127.0.0.1", port: 1080)
+    #expect(!CLI.tailscaleNeeded(proxied, live: entry(.ready), checkAll: false))
+    #expect(!CLI.tailscaleNeeded(proxied, live: nil, checkAll: true))
+    var usb = entry(.ready)
+    usb.wiredPeer = WiredPeer(host: "100.64.0.20")
+    #expect(CLI.tailscaleNeeded(proxied, live: usb, checkAll: true))
+    proxied.socks?.enabled = false
+    #expect(CLI.tailscaleNeeded(proxied, live: nil, checkAll: true))
     #expect(!CLI.tailscaleNeeded(profile("iPad", provider: "manual"), live: entry(.ready), checkAll: false))
     var wired = profile("iPad", provider: "manual") // its VPN is another; the USB share is on Tailscale
     wired.wiredPeer = WiredPeer(host: "100.64.0.20")

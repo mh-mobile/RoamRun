@@ -32,8 +32,10 @@ struct BridgeEnv: Sendable {
         LocalNetwork.denied
     }
 
-    var checkTCP: @Sendable (_ host: String, _ port: UInt16) async -> Bool = {
-        await ReachabilityProbe.checkTCP(host: $0, port: $1)
+    var proxyKeychain = SOCKSKeychain.shared
+
+    var checkTCP: @Sendable (_ host: String, _ port: UInt16, _ proxy: SOCKSProxy?) async -> ReachabilityProbe.Reply = {
+        await ReachabilityProbe.probe(host: $0, port: $1, proxy: $2)
     }
 
     var checkWiredTCP: @Sendable (WiredPeer, String, UInt16) async -> Bool = {
@@ -50,13 +52,13 @@ struct BridgeEnv: Sendable {
         await $0.ask()
     }
 
-    var findRemotePairingPort: @Sendable (_ host: String) async -> ReachabilityProbe.PortScan = {
-        await ReachabilityProbe.findRemotePairingPort(host: $0)
+    var findRemotePairingPort: @Sendable (_ host: String, _ proxy: SOCKSProxy?) async -> ReachabilityProbe.PortScan = {
+        await ReachabilityProbe.findRemotePairingPort(host: $0, proxy: $1)
     }
 
-    /// A Bonjour instance that answers the RemotePairing handshake.
-    var answers: @Sendable (_ endpoint: NWEndpoint) async -> Bool = {
-        await ReachabilityProbe.speaksRemotePairing($0, timeout: 2)
+    /// A local Bonjour instance or a candidate mesh address.
+    var answers: @Sendable (_ endpoint: NWEndpoint, _ proxy: SOCKSProxy?) async -> ReachabilityProbe.Reply = {
+        await ReachabilityProbe.probe($0, timeout: 2, proxy: $1, handshake: true)
     }
 
     var isOnLAN: @MainActor (DeviceProfile) async -> Bool = {

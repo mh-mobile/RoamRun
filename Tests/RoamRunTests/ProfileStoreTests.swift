@@ -1,6 +1,136 @@
 import Foundation
+import os
 import Testing
 @testable import RoamRun
+
+@Test func socksRoutesArePerDeviceAndKeepLoginsOutOfTheProfile() throws {
+    let saved = profile("Phone")
+    let settings = SOCKSSettings(host: "proxy.example", port: 1080, credentialID: UUID())
+    var draft = SOCKSDraft(settings)
+    #expect(!SOCKSDraft(nil).enabled && draft.unchanged(from: settings))
+    draft.username = "test-user"
+    draft.password = "test-value"
+    let edit = try draft.connection(previous: settings)
+    var updated = try #require(edit.settings)
+    #expect(updated.credentialID == nil && !draft.unchanged(from: settings))
+    #expect(edit.login?.username == draft.username && edit.login?.password == draft.password)
+    updated.credentialID = UUID()
+    var changed = saved
+    changed.socks = updated
+    let encoded = try JSONEncoder().encode([saved, changed])
+    let json = String(decoding: encoded, as: UTF8.self)
+    #expect(!json.contains(draft.username) && !json.contains(draft.password))
+    let loaded = try JSONDecoder().decode([DeviceProfile].self, from: encoded)
+    #expect(loaded.map(\.socks) == [nil, updated])
+    #expect(ProfileStore.merge(base: [saved], wanted: [saved], disk: [changed]) == [changed])
+    #expect(SharedPairing(device: changed, pairing: "test").device.socks == nil)
+    #expect(updated.account(for: saved.id) != updated.account(for: UUID()))
+}
+
+@Test func socksKeepsCredentialsOnlyForTheSameProxy() throws {
+    let settings = SOCKSSettings(host: "proxy.example", port: 1080, credentialID: UUID())
+    var draft = SOCKSDraft(settings)
+    draft.enabled = false
+    let off = try #require(draft.connection(previous: settings).settings)
+    #expect(!off.enabled && off.credentialID == settings.credentialID)
+    draft.host = "other.example"
+    #expect(draft.unchanged(from: off))
+    draft.enabled = true
+    #expect(throws: SOCKSError.self) { try draft.connection(previous: off) }
+    draft.host = settings.host
+    draft.port = "1081"
+    #expect(throws: SOCKSError.self) { try draft.connection(previous: off) }
+    draft.authenticate = false
+    #expect(try draft.connection(previous: settings).settings?.credentialID == nil)
+    draft.username = "ignored"
+    #expect(draft.unchanged(from: SOCKSSettings(host: settings.host, port: 1081)))
+}
+
+@Test(arguments: ["127.0.0.1", "127.2.3.4", "::1", "::ffff:127.0.0.1", "localhost"])
+func socksRejectsLoopbackDevicesButAllowsALocalProxy(_ host: String) async throws {
+    guard #available(macOS 14, *) else { return }
+    var saved = profile("Phone")
+    saved.providerIP = host
+    var proxy = SOCKSSettings(host: "127.0.0.1", port: 1080)
+    await #expect(throws: SOCKSError.self) { try await proxy.proxy(for: saved) }
+    proxy.enabled = false
+    #expect(try await proxy.proxy(for: saved) == nil)
+    proxy.enabled = true
+    saved.providerIP = "192.0.2.1"
+    #expect(try await proxy.proxy(for: saved)?.context.proxyConfigurations.first?.allowFailover == false)
+}
+
+@Test func socksDraftRequiresAServerPortAndSelectedCredentials() async throws {
+    var draft = SOCKSDraft(SOCKSSettings(host: "  ", port: 1080))
+    #expect(throws: SOCKSError.self) { try draft.connection(previous: nil) }
+    for host in ["proxy_dev.invalid", "代理.invalid", "localhost", "[2001:db8::1]"] {
+        draft.host = " \(host) "
+        let settings = try #require(draft.connection(previous: nil).settings)
+        let saved = try JSONDecoder().decode(SOCKSSettings.self, from: JSONEncoder().encode(settings))
+        #expect(saved.endpoint == "\(host):1080")
+        if #available(macOS 14, *) {
+            #expect(try await saved.proxy(for: profile("Phone"))?.context.proxyConfigurations.count == 1)
+        }
+    }
+    for port in ["", "+1", "0", "65536", "bad"] {
+        draft.port = port
+        #expect(throws: SOCKSError.self) { try draft.connection(previous: nil) }
+    }
+    draft.port = "65535"
+    draft.authenticate = true
+    draft.username = "user"
+    for bad in ["", "a\0b", String(repeating: "ü", count: 128)] {
+        draft.password = bad
+        #expect(throws: SOCKSError.self) { try draft.connection(previous: nil) }
+    }
+}
+
+@Test func socksLoginReplacementKeepsOnlyTheCommittedAccount() async throws {
+    let items = OSAllocatedUnfairLock(initialState: [String: Data]())
+    let store = SOCKSKeychain(read: { account in
+        (errSecSuccess, items.withLock {
+            $0[account]
+        })
+    }, add: { account, data in
+        items.withLock {
+            $0[account] = data
+        }
+        return errSecSuccess
+    }, delete: { account in
+        _ = items.withLock {
+            $0.removeValue(forKey: account)
+        }
+        return errSecSuccess
+    })
+    var p = profile("Phone")
+    var draft = SOCKSDraft(SOCKSSettings(host: "localhost", port: 1080))
+    draft.authenticate = true
+    draft.username = "test"
+    draft.password = "original"
+    p.socks = try await draft.prepare(for: p, keychain: store)
+    let first = try #require(p.socks?.account(for: p.id))
+    draft.password = "replacement"
+    for saved in [false, true] {
+        let edit = try await draft.prepare(for: p, keychain: store)
+        let unused = try #require(SOCKSKeychain.unusedLogin(for: p, replacingWith: edit, saved: saved))
+        #expect(await store.remove(unused))
+        if saved {
+            p.socks = edit
+        }
+        let account = try #require(p.socks?.account(for: p.id))
+        #expect(try store.load(account).password == (saved ? draft.password : "original"))
+        #expect((account == first) == !saved && items.withLock {
+            $0.count
+        } == 1)
+    }
+    draft.authenticate = false
+    let cleared = try await draft.prepare(for: p, keychain: store)
+    let unused = try #require(SOCKSKeychain.unusedLogin(for: p, replacingWith: cleared, saved: true))
+    #expect(await store.remove(unused))
+    #expect(items.withLock {
+        $0.isEmpty
+    })
+}
 
 // MARK: - Device names
 

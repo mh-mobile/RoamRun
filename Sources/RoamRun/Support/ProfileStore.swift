@@ -165,6 +165,9 @@ final class ProfileStore {
             if mine.wiredPeer == old.wiredPeer {
                 out.wiredPeer = theirs.wiredPeer
             }
+            if mine.socks == old.socks {
+                out.socks = theirs.socks
+            }
             return out
         }
     }

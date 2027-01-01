@@ -46,6 +46,8 @@ not match the installed CLI until then (`roamrun --help` is authoritative).
   device's hotspot is fine — a second iPhone's Personal Hotspot, a pocket
   router, café Wi-Fi. Cellular alone is not, and neither is the iPhone sharing
   its *own* Personal Hotspot (then it isn't on Wi-Fi itself).
+- Wireless bridging and device control share the device’s SOCKS5 settings. If authentication
+  fails, have the user check **Connection** before retrying. Never ask for passwords in chat.
 - If the user has neither Wi-Fi nor the USB setup below, there is no bridge and none of the
   commands below work. The USB setup carries the bridge only (what Xcode, `devicectl` and lldb
   use): device control (`look`, `tap`, `type`, …) connects to the device's own VPN address, so

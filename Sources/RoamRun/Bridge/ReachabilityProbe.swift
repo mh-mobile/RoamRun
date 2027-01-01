@@ -64,95 +64,70 @@ enum LocalNetwork {
 }
 
 enum ReachabilityProbe {
-    /// Plain TCP connect check against the device's RemotePairing port on its
-    /// mesh IP. Confirms the route exists and remotepairingd is listening
-    /// before we commit to publishing the proxy.
+    enum Reply: Equatable {
+        case answered, unreachable, authenticationFailed
+    }
+
     static func checkTCP(host: String, port: UInt16, timeout: TimeInterval = 4) async -> Bool {
-        guard let p = NWEndpoint.Port(rawValue: port) else { return false }
-        let conn = NWConnection(host: NWEndpoint.Host(host), port: p, using: DirectTCP.parameters())
-        return await withCheckedContinuation { cont in
-            let box = ProbeBox()
-            conn.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    box.done {
-                        conn.stateUpdateHandler = nil
-                        conn.cancel()
-                        cont.resume(returning: true)
-                    }
-                // Refused: no need to sit out the timeout. Other .waiting (the path still
-                // settling after wake or a network switch) may still turn .ready.
-                case .failed, .cancelled, .waiting(.posix(.ECONNREFUSED)):
-                    LocalNetwork.note(conn.currentPath, state)
-                    box.done {
-                        conn.stateUpdateHandler = nil
-                        conn.cancel()
-                        cont.resume(returning: false)
-                    }
-                case .waiting:
-                    LocalNetwork.note(conn.currentPath, state)
-                default:
-                    break
-                }
-            }
-            conn.start(queue: .global(qos: .utility))
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                box.done {
-                    conn.stateUpdateHandler = nil
-                    conn.cancel()
-                    cont.resume(returning: false)
-                }
-            }
-        }
+        await probe(host: host, port: port, timeout: timeout, proxy: nil) == .answered
     }
-}
 
-extension ReachabilityProbe {
-    /// An open port isn't enough — other services live in the same range.
-    /// Send RemotePairing's opening handshake and check the reply's magic.
     static func speaksRemotePairing(host: String, port: UInt16, timeout: TimeInterval = 4) async -> Bool {
-        guard let p = NWEndpoint.Port(rawValue: port) else { return false }
-        return await speaksRemotePairing(.hostPort(host: NWEndpoint.Host(host), port: p), timeout: timeout)
+        await probe(host: host, port: port, timeout: timeout, proxy: nil, handshake: true) == .answered
     }
 
-    /// Same, for any endpoint — e.g. a Bonjour service, resolved by Network.framework.
-    static func speaksRemotePairing(_ endpoint: NWEndpoint, timeout: TimeInterval = 4) async -> Bool {
+    static func probe(host: String, port: UInt16, timeout: TimeInterval = 4, proxy: SOCKSProxy?,
+                      handshake: Bool = false) async -> Reply
+    {
+        guard let p = NWEndpoint.Port(rawValue: port) else { return .unreachable }
+        return await probe(.hostPort(host: .init(host), port: p), timeout: timeout, proxy: proxy, handshake: handshake)
+    }
+
+    /// An open port may belong to another service. Only RemotePairing replies with this magic.
+    private static let payload: Data = {
         let hello = #"{"message":{"plain":{"_0":{"request":{"_0":{"handshake":{"_0":{"hostOptions":{"attemptPairVerify":true},"wireProtocolVersion":19}}}}}}},"originatedBy":"host","sequenceNumber":0}"#
         var frame = Data("RPPairing".utf8)
         frame.append(contentsOf: [UInt8(hello.utf8.count >> 8), UInt8(hello.utf8.count & 0xff)])
         frame.append(Data(hello.utf8))
-        let payload = frame
+        return frame
+    }()
 
-        let conn = NWConnection(to: endpoint, using: DirectTCP.parameters())
+    static func probe(_ endpoint: NWEndpoint, timeout: TimeInterval, proxy: SOCKSProxy?,
+                      handshake: Bool) async -> Reply
+    {
+        guard !Task.isCancelled, let conn = DirectTCP.deviceConnection(to: endpoint, proxy: proxy)
+        else { return .unreachable }
         return await withCheckedContinuation { cont in
             let box = ProbeBox()
-            let finish: @Sendable (Bool) -> Void = { ok in
+            let finish: @Sendable (Reply) -> Void = { reply in
                 box.done {
                     conn.stateUpdateHandler = nil
                     conn.cancel()
-                    cont.resume(returning: ok)
+                    cont.resume(returning: reply)
                 }
             }
             conn.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
+                    guard handshake else { return finish(.answered) }
                     conn.send(content: payload, completion: .contentProcessed { _ in })
                     conn.receive(minimumIncompleteLength: 9, maximumLength: 64) { data, _, _, _ in
-                        finish(data.map {
-                            $0.starts(with: Data("RPPairing".utf8))
-                        } ?? false)
+                        finish(data?.starts(with: "RPPairing".utf8) == true ? .answered : .unreachable)
                     }
-                // As in checkTCP: other .waiting (a path settling after wake) may still turn .ready.
+                // Network.framework reports a rejected SOCKS5 login in .waiting, too.
+                case .waiting(.posix(.EAUTH)) where proxy != nil, .failed(.posix(.EAUTH)) where proxy != nil:
+                    finish(.authenticationFailed)
+                // Other .waiting states may still turn .ready after wake or a network switch.
                 case .failed, .cancelled, .waiting(.posix(.ECONNREFUSED)):
                     LocalNetwork.note(conn.currentPath, state)
-                    finish(false)
+                    finish(.unreachable)
                 case .waiting: LocalNetwork.note(conn.currentPath, state)
                 default: break
                 }
             }
             conn.start(queue: .global(qos: .utility))
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                finish(false)
+                finish(.unreachable)
             }
         }
     }
@@ -177,6 +152,7 @@ private final class ProbeBox: @unchecked Sendable {
 extension ReachabilityProbe {
     enum PortScan: Equatable {
         case found(UInt16)
+        case authenticationFailed
         case notFound // every port checked
         case timedOut // gave up before the end; the port may be further on
     }
@@ -188,7 +164,7 @@ extension ReachabilityProbe {
     /// otherwise cost 1.2 s per batch, ~80 s in all, plus 4 s per silent port.
     /// `from` is for tests: 49152… is also the Mac's ephemeral range, where their servers listen.
     static func findRemotePairingPort(host: String, from first: UInt16 = 49152,
-                                      limit: Duration = .seconds(30)) async -> PortScan
+                                      limit: Duration = .seconds(30), proxy: SOCKSProxy? = nil) async -> PortScan
     {
         let clock = ContinuousClock()
         let deadline = clock.now + limit
@@ -198,29 +174,43 @@ extension ReachabilityProbe {
         var next = Int(first)
         while next <= 65535 {
             guard left() > 0, !Task.isCancelled else { return .timedOut }
-            let batch = UInt16(next) ... UInt16(min(next + 255, 65535))
+            // Try the first port alone so a rejected login doesn't generate 256 failures.
+            let count = proxy != nil && next == Int(first) ? 1 : 256
+            let batch = UInt16(next) ... UInt16(min(next + count - 1, 65535))
             let timeout = min(1.2, left())
-            let open = await withTaskGroup(of: UInt16?.self) { group in
+            let open = await withTaskGroup(of: (UInt16, Reply).self) { group -> [UInt16]? in
                 for port in batch {
                     group.addTask {
-                        await ReachabilityProbe.checkTCP(host: host, port: port, timeout: timeout) ? port : nil
+                        (port, await probe(host: host, port: port, timeout: timeout, proxy: proxy))
                     }
                 }
                 var hits: [UInt16] = []
-                for await r in group {
-                    if let r {
-                        hits.append(r)
+                for await (port, reply) in group {
+                    switch reply {
+                    case .authenticationFailed:
+                        group.cancelAll()
+                        return nil
+                    case .answered: hits.append(port)
+                    case .unreachable: break
                     }
                 }
                 return hits.sorted()
             }
+            guard let open else { return .authenticationFailed }
+            if next == Int(first), first < .max, open.isEmpty, let proxy,
+               await proxy.refusesAnonymousAccess(timeout: min(1.2, left()))
+            {
+                return .authenticationFailed
+            }
             for port in open {
                 guard left() > 0, !Task.isCancelled else { return .timedOut }
-                if await speaksRemotePairing(host: host, port: port, timeout: min(4, left())) {
-                    return .found(port)
+                switch await probe(host: host, port: port, timeout: min(4, left()), proxy: proxy, handshake: true) {
+                case .answered: return .found(port)
+                case .authenticationFailed: return .authenticationFailed
+                case .unreachable: break
                 }
             }
-            next += 256
+            next += count
         }
         return .notFound
     }

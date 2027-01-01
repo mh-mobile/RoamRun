@@ -250,7 +250,29 @@ fn quoted(s: &str) -> String {
 /// (the pairing itself, never a path: it isn't kept on disk as it is); `error` is null or writable.
 #[no_mangle]
 pub unsafe extern "C" fn rr_device_open(ip: *const c_char, port: u16, pairing: *const u8, pairing_len: usize, error: *mut *mut c_char) -> *mut RRDevice {
-    unsafe { open_with(ip, port, pairing, pairing_len, None, error) }
+    unsafe { open_with(ip, port, pairing, pairing_len, None, None, error) }
+}
+
+/// # Safety
+/// As rr_device_open. The proxy strings are NUL-terminated UTF-8 valid until this returns.
+/// Both login strings may be null for a proxy without authentication.
+#[no_mangle]
+pub unsafe extern "C" fn rr_device_open_socks5(
+    ip: *const c_char, port: u16, pairing: *const u8, pairing_len: usize,
+    server: *const c_char, proxy_port: u16, username: *const c_char, password: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut RRDevice {
+    let text = |p: *const c_char| (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_str().ok()).flatten();
+    let socks = match (text(server), text(username), text(password)) {
+        (Some(host), user, pass) if !host.is_empty() && proxy_port != 0 &&
+            ((username.is_null() && password.is_null()) || (user.is_some() && pass.is_some())) =>
+            proxy::Socks5 { server: (host, proxy_port), login: user.zip(pass) },
+        _ => {
+            unsafe { set_error(error, "Invalid SOCKS5 settings".into()) };
+            return std::ptr::null_mut();
+        }
+    };
+    unsafe { open_with(ip, port, pairing, pairing_len, None, Some(&socks), error) }
 }
 
 /// As rr_device_open, for a pairing whose private key is kept elsewhere: `pairing` is the pairing with any
@@ -274,14 +296,14 @@ pub unsafe extern "C" fn rr_device_open_signed(
         let mut signature = [0u8; 64];
         if unsafe { sign(what.as_ptr(), what.len(), signature.as_mut_ptr(), context as *mut std::ffi::c_void) } { Ok(signature) } else { Err("the key's holder didn't sign".into()) }
     });
-    unsafe { open_with(ip, port, pairing, pairing_len, Some(signer), error) }
+    unsafe { open_with(ip, port, pairing, pairing_len, Some(signer), None, error) }
 }
 
-unsafe fn open_with(ip: *const c_char, port: u16, pairing: *const u8, pairing_len: usize, signer: Option<Signer>, error: *mut *mut c_char) -> *mut RRDevice {
+unsafe fn open_with(ip: *const c_char, port: u16, pairing: *const u8, pairing_len: usize, signer: Option<Signer>, socks: Option<&proxy::Socks5<'_>>, error: *mut *mut c_char) -> *mut RRDevice {
     let ip = (!ip.is_null()).then(|| unsafe { CStr::from_ptr(ip) }.to_str().ok()).flatten();
     let file = (!pairing.is_null()).then(|| unsafe { std::slice::from_raw_parts(pairing, pairing_len) });
     let opened = match (ip, file) {
-        (Some(ip), Some(file)) => held_by(|| connect(ip, port, file, signer.clone())),
+        (Some(ip), Some(file)) => held_by(|| connect(ip, port, file, signer.clone(), socks)),
         _ => Err("bad arguments".into()),
     };
     unsafe { given(opened, error) }
@@ -1177,7 +1199,7 @@ const UNCHECKED: &str = "this pairing doesn't hold the device's key (it was made
 /// Signs what pair-verify signs, where the private key is kept elsewhere.
 type Signer = idevice::remote_pairing::PairVerifySigner;
 
-async fn connect(ip: &str, port: u16, file: &[u8], signer: Option<Signer>) -> Result<Link, String> {
+async fn connect(ip: &str, port: u16, file: &[u8], signer: Option<Signer>, socks: Option<&proxy::Socks5<'_>>) -> Result<Link, String> {
     let started = Instant::now();
     // Unreadable is for good, like one without the device's key: said in the same words.
     let mut pairing = RpPairingFile::from_bytes(file).map_err(|e| format!("this pairing doesn't hold the device's key in a form RoamRun reads ({e:?}): pair again"))?;
@@ -1185,7 +1207,7 @@ async fn connect(ip: &str, port: u16, file: &[u8], signer: Option<Signer>) -> Re
     // The device proves itself at every connection, by the key it gave when the pairing was
     // made: a pairing without that key would take whatever answers for the device.
     if pairing.peer_public_key.is_none() { return Err(UNCHECKED.into()); }
-    let control = proxy::dial(ip, port).await.map_err(|e| format!("RemotePairing port: {e}"))?;
+    let control = proxy::dial(ip, port, socks).await.map_err(|e| format!("RemotePairing port: {e}"))?;
     let mut client = RemotePairingClient::new(RpPairingSocket::new(control), LABEL);
     // Verify only: a pairing the device doesn't know must fail here, not start a new one.
     client.attempt_pair_verify().await.map_err(|e| format!("handshake: {e:?}"))?;
@@ -1193,7 +1215,7 @@ async fn connect(ip: &str, port: u16, file: &[u8], signer: Option<Signer>) -> Re
     let verified_ms = started.elapsed().as_millis();
 
     let tunnel_port = client.create_tcp_listener().await.map_err(|e| format!("tunnel listener: {e:?}"))?;
-    let stream = proxy::dial(ip, tunnel_port).await.map_err(|e| format!("tunnel port {tunnel_port}: {e}"))?;
+    let stream = proxy::dial(ip, tunnel_port, socks).await.map_err(|e| format!("tunnel port {tunnel_port}: {e}"))?;
     let tunnel = connect_tls_psk_tunnel_native(stream, client.encryption_key()).await.map_err(|e| format!("tunnel: {e:?}"))?;
     let info = tunnel.info.clone();
     let ours = info.client_address.parse().map_err(|_| "tunnel address".to_string())?;

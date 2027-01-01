@@ -28,6 +28,10 @@ typedef struct RRDevice RRDevice;
  */
 RRDevice *rr_device_open(const char *ip, uint16_t port, const uint8_t *pairing, size_t pairing_len, char **error);
 
+/** Same checks via one SOCKS5 server for both connections. Credentials may both be NULL. */
+RRDevice *rr_device_open_socks5(const char *ip, uint16_t port, const uint8_t *pairing, size_t pairing_len,
+    const char *server, uint16_t proxy_port, const char *username, const char *password, char **error);
+
 /** Ends the tunnel. NULL is fine. Not while another call on it runs: the device is freed. */
 void rr_device_close(RRDevice *device);
 

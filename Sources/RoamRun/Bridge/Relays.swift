@@ -17,7 +17,7 @@ enum RelayError: LocalizedError {
 }
 
 /// Listens on `localIP:localPort` (TCP) and pumps each inbound connection to
-/// `remoteIP:remotePort` over whatever route the OS picks — the mesh VPN.
+/// `remoteIP:remotePort` over the device's chosen route.
 /// Byte relay only; TLS and pairing auth stay end-to-end.
 ///
 /// Only this Mac may use it: remotepairingd dials our own en0 address, so its
@@ -31,6 +31,7 @@ final class Relay: @unchecked Sendable {
     let remoteIP: String
     let remotePort: UInt16
     private let wiredPeer: WiredPeer?
+    private let proxy: SOCKSProxy?
     private let wiredPort: UInt16
     /// What a USB share is asked for (internal for tests).
     let udid: String?
@@ -169,7 +170,7 @@ final class Relay: @unchecked Sendable {
     /// `clock`: what the last-byte times are kept in.
     init(localIP: String, localPort: UInt16, remoteIP: String, remotePort: UInt16, spare: Bool = false,
          accept: Accept = .ownAddress, cap: Int = Relay.maxConnections,
-         wiredPeer: WiredPeer? = nil, wiredPort: UInt16 = WiredPeer.port, udid: String? = nil,
+         wiredPeer: WiredPeer? = nil, wiredPort: UInt16 = WiredPeer.port, proxy: SOCKSProxy? = nil, udid: String? = nil,
          clock: @escaping @Sendable () -> UInt64 = {
              Relay.continuousNow()
          },
@@ -188,6 +189,7 @@ final class Relay: @unchecked Sendable {
         self.remoteIP = remoteIP
         self.remotePort = remotePort
         self.wiredPeer = wiredPeer
+        self.proxy = wiredPeer == nil ? proxy : nil
         self.wiredPort = wiredPort
         self.udid = udid
     }
@@ -417,11 +419,11 @@ final class Relay: @unchecked Sendable {
             inbound.cancel()
             return
         }
-        let outbound = NWConnection(
-            host: NWEndpoint.Host(wiredPeer?.host ?? remoteIP),
-            port: rport,
-            using: DirectTCP.parameters(keepalive: true)
-        )
+        let target = NWEndpoint.hostPort(host: .init(wiredPeer?.host ?? remoteIP), port: rport)
+        guard let outbound = DirectTCP.deviceConnection(to: target, proxy: proxy, keepalive: true) else {
+            inbound.cancel()
+            return
+        }
         let stats = ConnStats(clock: clock)
         let port = remotePort
         // nil: closed without a line (a refusal after the first of a run).
@@ -453,7 +455,11 @@ final class Relay: @unchecked Sendable {
                 .spare == false ? " — dialing it at most every \(Int(Self.upstreamHold))s until it answers" : ""
             finish(first ? "\(what)\(held)" : nil)
         }
-        let failed: @Sendable (NWError, String) -> Void = { e, how in
+        let failed: @Sendable (NWError, String) -> Void = { [proxy] e, how in
+            if e == .posix(.EAUTH), let proxy {
+                proxy.rejectLogin()
+                return finish(SOCKSError.authenticationFailed)
+            }
             guard Self.isRefusal(e) else { finish("\(how)\(e.localizedDescription)")
                 return
             }
