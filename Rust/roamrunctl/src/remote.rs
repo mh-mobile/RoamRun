@@ -165,7 +165,8 @@ impl Relay {
     /// What the tool said, an error inside where it says it failed; an error outside where this isn't a tool's answer.
     fn told(&self, tool: &str, (status, said): (u16, String)) -> Result<Result<String, String>, String> {
         let result = self.result(tool, status, &said)?;
-        let text = result["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
+        let content = result["content"].as_array().ok_or_else(|| format!("{tool}: {}'s answer isn't one a tool gives", self.noun))?;
+        let text = content.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
         Ok(if result["isError"] == true { Err(text) } else { Ok(text) })
     }
 
@@ -183,10 +184,10 @@ impl Relay {
         let deadline = (until, why.as_str());
         let sha256 = sha256_of(path)?;
         let upload = self.upload(path, &sha256, megabytes, false, "installed", deadline)?;
-        // Sent and not answered: it may have begun. Not sent again: that would be another install.
-        let answer = self.tool("install", json!({ "device": name, "upload": upload, "sha256": sha256 }), deadline)
-            .map_err(|e| if self.sent.get() { format!("{e}. The relay may have begun the install: install_status there says how it goes") } else { e })?;
-        let begun = self.told("install", answer)??;
+        // Sent, and not answered or not as a tool does: it may have begun. Not sent again: that would be another install.
+        let unknown = |why: String| format!("{why}. The relay may have begun the install: install_status there says how it goes");
+        let (status, answer) = self.tool("install", json!({ "device": name, "upload": upload, "sha256": sha256 }), deadline).map_err(|e| if self.sent.get() { unknown(e) } else { e })?;
+        let begun = self.told("install", (status, answer)).map_err(|e| if status == 200 { unknown(e) } else { e })??;
         note!("{begun}");
         // Asked of by its id: another caller's install on the device meanwhile, of the same app even, isn't taken for this one.
         let id = install_id(&begun, name).ok_or("the relay doesn't say which install this is (it needs roamrunctl 0.9.0 or later): not waited for")?;
@@ -194,9 +195,13 @@ impl Relay {
         loop {
             std::thread::sleep(EVERY);
             if Instant::now() >= until {
-                return Err(format!("not in after {} s: the relay goes on with it, and install_status there says how it ends", began.elapsed().as_secs()));
+                return Err(format!("not in after {} s: the relay goes on with it (install {id}), and install_status there says how it ends", began.elapsed().as_secs()));
             }
-            let answer = self.tool("install_status", json!({ "device": name, "install": id }), deadline).and_then(|answer| self.told("install_status", answer));
+            let answer = self.tool("install_status", json!({ "device": name, "install": id }), deadline).and_then(|answer| match self.told("install_status", answer)? {
+                // Its turn on the device didn't come (another's long call): that says nothing of the install.
+                Err(why) if why.starts_with("not begun: ") => Err(format!("install_status: {why}")),
+                said => Ok(said),
+            });
             let said = match answer {
                 Ok(said) => said?,
                 // No word of the install: it goes on whether this is answered or not. Asked again, `TRIES` in a row at most.
@@ -590,7 +595,7 @@ mod tests {
     }
 
     /// A server on 127.0.0.1 that answers its requests in turn with `answers` (status, body; status 0: read, then closed
-    /// without an answer), keeping each request's first line and body.
+    /// without an answer; 1: read, and not answered for 10 s), keeping each request's first line and body.
     fn scripted(answers: Vec<(u16, String)>) -> (std::net::SocketAddr, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = listener.local_addr().unwrap();
@@ -599,32 +604,29 @@ mod tests {
         std::thread::spawn(move || {
             for (status, body) in answers {
                 let Ok((stream, _)) = listener.accept() else { return };
-                kept.lock().unwrap().push(answer_one(&stream, status, &body));
+                let mut reader = BufReader::new(&stream);
+                let (mut first, mut length) = (String::new(), 0);
+                reader.read_line(&mut first).unwrap();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" { break }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") { length = value.trim().parse().unwrap() }
+                }
+                // A refusal before the body, as the server's 401/404/409 come.
+                let refused = status > 1 && status != 200;
+                let mut taken = vec![0; if refused { 0 } else { length }];
+                if !refused { (&stream).write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap(); reader.read_exact(&mut taken).unwrap(); }
+                // A large body is kept by its start: a test reads only the JSON or a few bytes.
+                kept.lock().unwrap().push(format!("{} {}", first.trim_end(), String::from_utf8_lossy(&taken[..taken.len().min(1 << 16)])));
+                if status == 1 { std::thread::sleep(Duration::from_secs(10)) }
+                if status <= 1 { continue }
+                let _ = (&stream).write_all(format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                // A body sent all the same is read: closed with it unread, the connection could be reset, and the refusal lost.
+                if refused { let _ = stream.shutdown(std::net::Shutdown::Write); let _ = std::io::copy(&mut reader, &mut std::io::sink()); }
             }
         });
         (at, seen)
-    }
-
-    /// Reads one request and answers it, as `scripted` says: its first line and body.
-    fn answer_one(stream: &TcpStream, status: u16, body: &str) -> String {
-        let mut reader = BufReader::new(stream);
-        let (mut first, mut length) = (String::new(), 0);
-        reader.read_line(&mut first).unwrap();
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            if line == "\r\n" { break }
-            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") { length = value.trim().parse().unwrap() }
-        }
-        // A refusal before the body, as the server's 401/404/409 come.
-        let refused = status != 200 && status != 0;
-        let mut taken = vec![0; if refused { 0 } else { length }];
-        if !refused { (&*stream).write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap(); reader.read_exact(&mut taken).unwrap(); }
-        // A large body is kept by its start: a test reads only the JSON or a few bytes.
-        let seen = format!("{} {}", first.trim_end(), String::from_utf8_lossy(&taken[..taken.len().min(1 << 16)]));
-        if status == 0 { return seen }
-        let _ = (&*stream).write_all(format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
-        seen
     }
 
     fn rpc(result: Value) -> (u16, String) { (200, json!({ "jsonrpc": "2.0", "id": 1, "result": result }).to_string()) }
@@ -822,8 +824,8 @@ mod tests {
             let asked = seen.lock().unwrap().iter().filter(|line| line.contains("install_status")).count();
             (result, asked)
         };
-        // Lost, refused, not JSON; and the count begins again at an answer.
-        let some = || vec![lost(), (502, String::new()), (200, "<html>".into()), lost()];
+        // Lost, refused, cut short, its turn not come; and the count begins again at an answer.
+        let some = || vec![lost(), (502, String::new()), (200, r#"{"jsonrpc":"2."#.into()), said("not begun: another call held the device for more than 20 s", true)];
         let (result, _) = install([vec![begun()], some(), vec![going()], some(), vec![said(done, false)]].concat());
         assert_eq!(result.as_deref(), Ok(done));
         // In a row.
@@ -835,24 +837,16 @@ mod tests {
         let (result, asked) = install(vec![begun(), said("installing io.example.app on phone failed after 2 s", true), said(done, false)]);
         assert_eq!((result.unwrap_err().as_str(), asked), ("installing io.example.app on phone failed after 2 s", 1));
         // `install` itself not answered: it isn't sent again. Refused: nothing has begun.
-        let (result, _) = install(vec![lost(), begun(), said(done, false)]);
-        assert!(result.unwrap_err().contains("may have begun the install"));
+        for first in [lost(), (200, r#"{"jsonrpc":"2."#.into()), rpc(json!({}))] {
+            let (result, _) = install(vec![first, begun(), said(done, false)]);
+            assert!(result.unwrap_err().contains("may have begun the install"));
+        }
         let (result, _) = install(vec![(403, String::new())]);
         assert!(!result.unwrap_err().contains("may have begun"));
         // Out of time while it is asked.
-        let at = {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let at = listener.local_addr().unwrap();
-            let answers = [uploaded(&sha256), begun()];
-            std::thread::spawn(move || {
-                for (_, body) in answers { answer_one(&listener.accept().unwrap().0, 200, &body); }
-                let _held = listener.accept();
-                std::thread::sleep(Duration::from_secs(10));
-            });
-            at
-        };
-        let why = Relay::new(&at.to_string(), None).unwrap().install("phone", &path, Some(2)).unwrap_err();
-        assert!(why.contains("out of time (2 s, --timeout)") && why.contains("may be going on"), "{why}");
+        let (at, _) = scripted(vec![uploaded(&sha256), begun(), (1, String::new())]);
+        let why = Relay::new(&at.to_string(), None).unwrap().install("phone", &path, Some(5)).unwrap_err();
+        assert!(why.contains("out of time (5 s, --timeout)") && why.contains("may be going on"), "{why}");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
