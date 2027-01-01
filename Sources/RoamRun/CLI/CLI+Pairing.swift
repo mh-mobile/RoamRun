@@ -22,6 +22,11 @@ extension CLI {
     static func exportDevice(_ profile: DeviceProfile) -> Never {
         let device = handover(of: profile)
         print(Introduction.line(device))
+        if device.name != profile.displayName {
+            note(
+                "Its name in the line is \(device.name): a line holds up to \(Introduction.deviceNameMost) bytes of a name, and no joined emoji or hidden characters (--as <name> there saves it under another)"
+            )
+        }
         note(
             "On the other Mac: roamrun devices add <that line>   (no key is in it; it names the device \(device.peer) on your tailnet)"
         )

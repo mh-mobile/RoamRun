@@ -148,7 +148,7 @@ final class DeviceFinder: @unchecked Sendable {
                             Introduction.Device.keys.contains($0.key)
                         }
                         let device = Introduction.Device(
-                            name: self.name,
+                            name: Introduction.deviceName(self.name, or: "iPhone"),
                             peer: self.peer,
                             port: port.rawValue,
                             txt: txt

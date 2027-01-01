@@ -130,7 +130,7 @@ enum Introduction {
         if let problem = nameProblem(device.name) {
             return .failure(.refused("its name: \(problem)"))
         }
-        guard device.name.utf8.count <= 64,
+        guard device.name.utf8.count <= deviceNameMost,
               shows(device.name) else { return .failure(.refused("its name can't be shown as it is")) }
         let peer = device.peer.lowercased()
         guard (1 ... 253).contains(peer.utf8.count), !peer.hasPrefix("-"), !peer.hasPrefix("."),
@@ -209,6 +209,26 @@ enum Introduction {
             name.append(character)
         }
         return name.isEmpty ? "RoamRun" : name
+    }
+
+    static let deviceNameMost = 64
+
+    /// A device's name as its line may hold it, made of the one it has here: joined emoji come apart, a long
+    /// name is cut between characters. `other` when nothing is left.
+    static func deviceName(_ wanted: String, or other: String) -> String {
+        var shown = String.UnicodeScalarView()
+        shown.append(contentsOf: wanted.unicodeScalars.filter {
+            shows(String($0))
+        })
+        var name = ""
+        for character in String(shown).drop(while: {
+            $0 == "-" || $0.isWhitespace
+        }) {
+            guard name.utf8.count + String(character).utf8.count <= deviceNameMost else { break }
+            name.append(character)
+        }
+        name = name.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? other : name
     }
 
     /// Whether text reads on a screen as what it is: no control characters, none that format

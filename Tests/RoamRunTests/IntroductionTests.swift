@@ -205,6 +205,19 @@ import Testing
     }
     #expect(device.name == "iPhone" && device.peer == "iphone-15-pro" && device.port == saved.remotePairingPort)
     #expect(!Introduction.line(device).contains("00008130") && Introduction.line(device).hasPrefix("rr-device-v1:"))
+    // A name the line can't hold as it is doesn't keep the device from being handed over, nor from being known again.
+    for (name, sent) in [
+        ("👩\u{200D}💻 iPhone", "👩💻 iPhone"),
+        (String(repeating: "開", count: 30), String(repeating: "開", count: 21)),
+        (String(repeating: "n", count: 63) + " n", String(repeating: "n", count: 63)),
+        ("\u{200E}-x", "x"),
+        ("\u{200D}", "iphone-15-pro")
+    ] {
+        var named = saved
+        named.displayName = name
+        #expect(Introduction.device(of: named)?.name == sent, "\(name)")
+        #expect(Introduction.unchanged(named, by: device, as: saved), "\(name)")
+    }
     var half = saved
     half.txt["authTag"] = nil
     var unnamed = saved
