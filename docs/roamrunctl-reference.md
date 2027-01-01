@@ -398,7 +398,7 @@ the device over Tailscale, as any using machine does, and needs no place beside 
   passed over); one that refuses while the body
   goes is read for its answer. `--launch` then launches the app by the bundle identifier in the
   `.ipa`, once what `install_status` said is printed.
-- A request the relay answers 503 is sent again, 5 times at most, 3 seconds apart. Any other
+- A request the relay answers 503 is sent again 3 seconds later, 5 times in all at most. Any other
   refusal, except of `install_status` (next item), stops the command with the status and what
   the relay said (401: the token; 403: its `--allow`; 404 on `/upload`: no `--allow-install`).
   Each request is one connection.

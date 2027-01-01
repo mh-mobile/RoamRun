@@ -185,7 +185,7 @@ impl Relay {
         let sha256 = sha256_of(path)?;
         let upload = self.upload(path, &sha256, megabytes, false, "installed", deadline)?;
         // Sent, and not answered or not as a tool does: it may have begun. Not sent again: that would be another install.
-        let unknown = |why: String| format!("{why}. The relay may have begun the install: install_status there says how it goes");
+        let unknown = |why: String| format!("{why}. The relay may have begun the install: install_status there says how the device's latest one goes, which may be another's");
         let (status, answer) = self.tool("install", json!({ "device": name, "upload": upload, "sha256": sha256 }), deadline).map_err(|e| if self.sent.get() { unknown(e) } else { e })?;
         let refused = refusal(status, &answer);
         // A Mac's app that took it and wasn't heard from again: the Mac says so in one of these.
