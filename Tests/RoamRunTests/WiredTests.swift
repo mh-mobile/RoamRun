@@ -337,7 +337,7 @@ extension TimingSensitive {
 
         /// Whoever answers outside the tunnel gets a connection and not one byte.
         @Test func nothingIsSentOutsideATunnel() async throws {
-            let echo = try await EchoListener.start()
+            let echo = try await EchoListener.start(in: 12000 ... 17999)
             defer { echo.listener.cancel() }
             let peer = WiredPeer(host: "127.0.0.1")
             let asked = Counter(), checked = Counter()
@@ -427,9 +427,10 @@ private struct EchoListener {
     /// Reads that brought bytes, and connections that closed.
     let heard: Counter, ended: Counter
 
-    static func start() async throws -> EchoListener {
+    /// `band`: from 49152 up where a request names the port; below it macOS hands out none to clients.
+    static func start(in band: ClosedRange<UInt16> = 64000 ... 65400) async throws -> EchoListener {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = usbTestEndpoint(in: 64000 ... 65400)
+        parameters.requiredLocalEndpoint = usbTestEndpoint(in: band)
         let listener = try NWListener(using: parameters)
         let queue = DispatchQueue(label: "roamrun.test.echo"), accepted = Counter()
         let heard = Counter(), ended = Counter()
@@ -453,8 +454,7 @@ private struct EchoListener {
             echo()
         }
         let port = await started(listener, on: queue)
-        // 49152 and up: what a request may name.
-        return .init(listener: listener, port: try #require(port >= 49152 ? port : nil), accepted: accepted,
+        return .init(listener: listener, port: try #require(port == 0 ? nil : port), accepted: accepted,
                      heard: heard, ended: ended)
     }
 }
