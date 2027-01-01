@@ -398,12 +398,19 @@ the device over Tailscale, as any using machine does, and needs no place beside 
   passed over); one that refuses while the body
   goes is read for its answer. `--launch` then launches the app by the bundle identifier in the
   `.ipa`, once what `install_status` said is printed.
-- A request the relay answers 503 is sent again, 5 times at most, 3 seconds apart. Any other
-  refusal stops the command with the status and what the relay said (401: the token; 403: its
-  `--allow`; 404 on `/upload`: no `--allow-install`). Each request is one connection.
+- A request the relay answers 503 is sent again 3 seconds later, 5 times in all at most. Any other
+  refusal, except of `install_status` (next item), stops the command with the status and what
+  the relay said (401: the token; 403: its `--allow`; 404 on `/upload`: no `--allow-install`).
+  Each request is one connection.
   `launch --relay` waits 120 seconds at most for everything (503s tried again included);
   `install --relay` waits until its deadline (`--timeout`, below), each read or write 120
   seconds at most. Either says "no answer within 120 s" when it gives up so.
+- An `install_status` that gets no answer, or one that says nothing of the install (a refusal;
+  a 503, once it was sent 5 times as above; "not begun", where another call held the device; a Mac
+  whose app didn't answer), is asked again 5 seconds later: a connection lost for a moment doesn't
+  end the command. After 5 in a row, or at the deadline, it fails, and says that the relay may be
+  going on with the install. An `install` that was sent and not answered, or only in part, isn't
+  sent again; the command says that it may have begun.
 - `--timeout <s>` is the most the whole command waits for the app to be in, the upload and
   each request among it: nothing is sent once it has passed, no answer is waited for past it
   (a relay that answers a byte at a time, stops halfway, or sends 1xx on and on, included),
