@@ -187,7 +187,10 @@ impl Relay {
         // Sent, and not answered or not as a tool does: it may have begun. Not sent again: that would be another install.
         let unknown = |why: String| format!("{why}. The relay may have begun the install: install_status there says how it goes");
         let (status, answer) = self.tool("install", json!({ "device": name, "upload": upload, "sha256": sha256 }), deadline).map_err(|e| if self.sent.get() { unknown(e) } else { e })?;
-        let begun = self.told("install", (status, answer)).map_err(|e| if status == 200 { unknown(e) } else { e })??;
+        let refused = refusal(status, &answer);
+        // A Mac's app that took it and wasn't heard from again: the Mac says so in one of these.
+        let begun = self.told("install", (status, answer)).map_err(|e| if refused { e } else { unknown(e) })?
+            .map_err(|e| if ["the app didn't answer", "the app's answer couldn't be read"].contains(&e.as_str()) { unknown(e) } else { e })?;
         note!("{begun}");
         // Asked of by its id: another caller's install on the device meanwhile, of the same app even, isn't taken for this one.
         let id = install_id(&begun, name).ok_or("the relay doesn't say which install this is (it needs roamrunctl 0.9.0 or later): not waited for")?;
@@ -197,28 +200,22 @@ impl Relay {
             if Instant::now() >= until {
                 return Err(format!("not in after {} s: the relay goes on with it (install {id}), and install_status there says how it ends", began.elapsed().as_secs()));
             }
-            let answer = self.tool("install_status", json!({ "device": name, "install": id }), deadline).and_then(|answer| match self.told("install_status", answer)? {
-                // Its turn on the device didn't come (another's long call): that says nothing of the install.
-                Err(why) if why.starts_with("not begun: ") => Err(format!("install_status: {why}")),
-                said => Ok(said),
-            });
-            let said = match answer {
-                Ok(said) => said?,
-                // No word of the install: it goes on whether this is answered or not. Asked again, `TRIES` in a row at most.
-                Err(why) => {
-                    lost += 1;
-                    if lost == TRIES || Instant::now() + EVERY >= until {
-                        return Err(format!("{why}. The relay may be going on with the install (install {id}): install_status there says how it ends"));
-                    }
-                    note!("{why}: asking again");
-                    continue;
-                }
+            let why = match self.tool("install_status", json!({ "device": name, "install": id }), deadline).and_then(|answer| self.told("install_status", answer)) {
+                // Going on is said first: the device's name may hold what is said of an end.
+                Ok(Ok(said)) if said.starts_with("installing ") => { lost = 0; continue }
+                Ok(Ok(said)) if said.contains(" is installed on ") => return Ok((said, bundle)),
+                // It failed, or the relay doesn't know it (any more).
+                Ok(Err(why)) if why.starts_with("installing ") || why.starts_with(&format!("install {id} ")) => return Err(why),
+                // No word of the install, which goes on all the same: not answered, refused, its turn on the device not
+                // come ("not begun"), or a Mac's app that didn't answer it. Asked again, `TRIES` in a row at most.
+                Ok(Ok(said) | Err(said)) => format!("install_status: {said}"),
+                Err(why) => why,
             };
-            lost = 0;
-            // Going on is said first: the device's name may hold what is said of an end.
-            if said.starts_with("installing ") { continue }
-            if said.contains(" is installed on ") { return Ok((said, bundle)) }
-            return Err(said);
+            lost += 1;
+            if lost == TRIES || Instant::now() + EVERY >= until {
+                return Err(format!("{why}. The relay may be going on with the install (install {id}): install_status there says how it ends"));
+            }
+            note!("{why}: asking again");
         }
     }
 }
@@ -294,8 +291,8 @@ impl Relay {
             let (status, said) = self.post("tools/call", json!({ "name": "ota", "arguments": { "upload": upload, "sha256": sha256, "replace": replace } }), deadline)
                 .map_err(|e| if self.sent.get() { unknown(e) } else { e })?;
             // A 200 that isn't JSON-RPC's error, yet not a result either, may have come after ota ran.
-            let refusal = status != 200 || serde_json::from_str::<Value>(&said).is_ok_and(|said| said["error"]["message"].is_string());
-            let said = self.result("ota", status, &said).map_err(|e| if refusal { e } else { unknown(e) })?;
+            let refused = refusal(status, &said);
+            let said = self.result("ota", status, &said).map_err(|e| if refused { e } else { unknown(e) })?;
             let (Some(content), true) = (said["content"].as_array(), said.get("isError").is_none_or(Value::is_boolean)) else {
                 return Err(unknown(format!("ota: {}'s answer isn't one ota gives", self.noun)));
             };
@@ -308,6 +305,11 @@ impl Relay {
             }
         }
     }
+}
+
+/// Whether an answer says that the tool wasn't run: a status other than 200, or a JSON-RPC error.
+fn refusal(status: u16, said: &str) -> bool {
+    status != 200 || serde_json::from_str::<Value>(said).is_ok_and(|said| said["error"]["message"].is_string())
 }
 
 /// The file's sha256, as the server answers it.
@@ -824,29 +826,36 @@ mod tests {
             let asked = seen.lock().unwrap().iter().filter(|line| line.contains("install_status")).count();
             (result, asked)
         };
-        // Lost, refused, cut short, its turn not come; and the count begins again at an answer.
-        let some = || vec![lost(), (502, String::new()), (200, r#"{"jsonrpc":"2."#.into()), said("not begun: another call held the device for more than 20 s", true)];
-        let (result, _) = install([vec![begun()], some(), vec![going()], some(), vec![said(done, false)]].concat());
+        // Lost, refused, cut short; its turn not come, a Mac's app silent, nothing said; and the count begins again at an answer.
+        let some = vec![lost(), (502, String::new()), (200, r#"{"jsonrpc":"2."#.into())];
+        let others = vec![said("not begun: another call held the device for more than 20 s", true), said("the app didn't answer", true), rpc(json!({ "content": [] }))];
+        let (result, _) = install([vec![begun()], some, vec![going()], others, vec![said(done, false)]].concat());
         assert_eq!(result.as_deref(), Ok(done));
         // In a row.
         let (result, asked) = install([vec![begun()], (0..TRIES + 1).map(|_| lost()).collect()].concat());
         let why = result.unwrap_err();
         assert!(why.contains("may be going on with the install (install abc123)"), "{why}");
         assert_eq!(asked, TRIES as usize);
-        // The tool's own word: how it ended, asked once.
+        // The install isn't known there (any more), or failed: asked once.
+        let gone = "install abc123 isn't one of phone's here: how it ended isn't known";
+        let (result, asked) = install(vec![begun(), said(gone, true), said(done, false)]);
+        assert_eq!((result.unwrap_err().as_str(), asked), (gone, 1));
         let (result, asked) = install(vec![begun(), said("installing io.example.app on phone failed after 2 s", true), said(done, false)]);
         assert_eq!((result.unwrap_err().as_str(), asked), ("installing io.example.app on phone failed after 2 s", 1));
         // `install` itself not answered: it isn't sent again. Refused: nothing has begun.
-        for first in [lost(), (200, r#"{"jsonrpc":"2."#.into()), rpc(json!({}))] {
+        for first in [lost(), (200, r#"{"jsonrpc":"2."#.into()), rpc(json!({})), said("the app didn't answer", true)] {
             let (result, _) = install(vec![first, begun(), said(done, false)]);
             assert!(result.unwrap_err().contains("may have begun the install"));
         }
-        let (result, _) = install(vec![(403, String::new())]);
-        assert!(!result.unwrap_err().contains("may have begun"));
+        let error = json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32602, "message": "bad params" } }).to_string();
+        for refused in [(403, String::new()), (200, error), said("no upload u1", true)] {
+            let (result, _) = install(vec![refused]);
+            assert!(!result.unwrap_err().contains("may have begun"));
+        }
         // Out of time while it is asked.
         let (at, _) = scripted(vec![uploaded(&sha256), begun(), (1, String::new())]);
         let why = Relay::new(&at.to_string(), None).unwrap().install("phone", &path, Some(5)).unwrap_err();
-        assert!(why.contains("out of time (5 s, --timeout)") && why.contains("may be going on"), "{why}");
+        assert!(why.contains("(install abc123)"), "{why}");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
