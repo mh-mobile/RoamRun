@@ -223,7 +223,7 @@ enum Introduction {
                 shows(String($0))
             }
             .drop {
-                $0 == "-" || $0.properties.isWhitespace
+                $0 == "-" || $0.properties.isWhitespace || $0.properties.isDefaultIgnorableCodePoint
             })
         var name = ""
         for character in String(shown) {
@@ -231,7 +231,7 @@ enum Introduction {
             name.append(character)
         }
         name = name.trimmingCharacters(in: .whitespaces)
-        return name.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) ? other : name
+        return name.isEmpty ? other : name
     }
 
     /// Whether text reads on a screen as what it is: no control characters, none that format

@@ -1193,7 +1193,7 @@ extension CLI {
                 )
                 exit(0)
             case .unsaved: stop(
-                    "\(far.dnsName) says it connected to \(profile.displayName), but didn't save it: what it printed says why. By hand: `roamrun devices export \(profile.displayName)` here, `roamrun devices add <line>` there"
+                    "\(far.dnsName) says it connected to \(profile.displayName), but didn't save it: what it printed says why. By hand: `roamrun devices export \(commandName(profile))` here, `roamrun devices add <line>` there"
                 )
             case .notWaiting: stop(
                     "\(profile.displayName) stopped waiting before \(far.dnsName) answered: \(opens) on it, left open; then run this again"

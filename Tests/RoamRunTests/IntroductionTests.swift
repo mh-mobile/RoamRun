@@ -213,7 +213,8 @@ import Testing
         (String(repeating: "n", count: 64), String(repeating: "n", count: 63)),
         ("\u{200E}-x", "x"),
         ("\u{200E}-\u{301}x", "\u{301}x"),
-        ("\u{200D}\u{FE0F}", "iphone-15-pro")
+        ("\u{FE0F}-x", "x"),
+        ("\u{200D}\u{FE0F} \u{FE0F}", "iphone-15-pro")
     ] {
         var named = saved
         named.displayName = name

@@ -148,9 +148,9 @@ bounded.
 - **The lines carried between Macs are not secrets, and are not trusted.**
   `roamrun pair xcode` prints a port and seven announced values; `roamrun devices
   export` (and `pair introduce`, at its end) prints a saved device's name (cut to
-  63 bytes, without hidden characters), its Tailscale name, its port and five
-  announced values — no key, no UDID, no address. Each is read only as exactly that, value by value, and refused
-  otherwise. `roamrun devices add` finds the device by that Tailscale name on its
+  63 bytes, without control or format characters), its Tailscale name, its port
+  and five announced values — no key, no UDID, no address. Each is read only as
+  exactly that, value by value, and refused otherwise. `roamrun devices add` finds the device by that Tailscale name on its
   own tailnet (`--peer` names another) and saves it without a UDID, which the
   bridge then learns from that Mac's own pairing. A line whose announced identifier
   is another paired device's would have the bridge learn that device's UDID — the
