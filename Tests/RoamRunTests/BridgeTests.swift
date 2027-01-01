@@ -1389,7 +1389,8 @@ func aDeviceAddedByAddressIsToldWhatFindsItsPort(onCellular: Bool) async {
     await rig.bridge.start(.retry)
     #expect(rig.world.scans == 0)
     let detail = rig.entry()?.detail ?? ""
-    #expect(detail.contains("Find RemotePairing Port in the app (then `roamrun down` and `up` again")
+    #expect(detail
+        .contains("Find RemotePairing Port in the app; for a bridge in Terminal, then `roamrun down iPhone` and")
         && !detail.contains("scans now"))
 }
 

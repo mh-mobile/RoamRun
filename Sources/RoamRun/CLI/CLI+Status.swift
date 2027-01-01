@@ -599,7 +599,7 @@ extension CLI {
                           fix: viaTailscale(p) ?
                               "Ask the user to unlock the device, keep the screen on and make sure Tailscale is on. If the Tailscale app shows a \"MagicSock … not running\" warning, toggle its VPN off and on."
                               :
-                              "Ask the user to unlock the device, keep the screen on and make sure its VPN is on. If it restarted, use Technical details › Find RemotePairing Port in the app.")
+                              "Ask the user to unlock the device, keep the screen on and make sure its VPN is on. \(ProxyBridge.findsMovedPort(p)).")
                 }
                 if open {
                     let speaks = await ReachabilityProbe.speaksRemotePairing(

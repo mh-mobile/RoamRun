@@ -357,10 +357,8 @@ final class ProxyBridge: ObservableObject {
             // Said here too, not only in the log: what finds a port that moved.
             var waits = ""
             if !searchesPort {
-                // A running `roamrun up` keeps the port it began with.
-                waits = ". A bridge doesn't search for a Manual IP device's port: if the device restarted, use" +
-                    " Technical details › Find RemotePairing Port in the app (then `roamrun down` and `up` again," +
-                    " for a bridge in Terminal)"
+                waits = ". A bridge doesn't search for a Manual IP device's port. " +
+                    Self.findsMovedPort(profile)
             } else if memory.onCellular {
                 waits = "; last seen on cellular, its port isn't searched for until it is back on Wi‑Fi" +
                     " (Start in the app, or `roamrun up` again, scans now)"
@@ -1172,6 +1170,13 @@ final class ProxyBridge: ObservableObject {
     /// Whether a start looks for a port that moved: only where Tailscale can say the device is up.
     private var searchesPort: Bool {
         profile.providerID == MeshProvider.tailscale.rawValue
+    }
+
+    /// What to do where `searchesPort` is false. A running `roamrun up` keeps the port it began with.
+    nonisolated static func findsMovedPort(_ device: DeviceProfile) -> String {
+        let name = CLI.commandName(device)
+        return "If the device restarted, use Technical details › Find RemotePairing Port in the app; for a bridge in " +
+            "Terminal, then `roamrun down \(name)` and `roamrun up \(name)`"
     }
 
     /// The device answers nowhere we know: it may have a new Tailscale address
