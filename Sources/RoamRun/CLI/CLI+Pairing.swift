@@ -18,15 +18,19 @@ extension CLI {
         return device
     }
 
+    /// Said beside a line whose name isn't the one the device has here.
+    private static func noteName(in device: Introduction.Device, of profile: DeviceProfile) {
+        guard device.name != profile.displayName else { return }
+        note(
+            "Its name in the line is \(device.name): a name goes in with up to \(Introduction.deviceNameMost) bytes, without what may not show on another Mac, such as what joins emoji (--as <name> there saves it under another)"
+        )
+    }
+
     /// `devices export`: the line alone on stdout, what to do with it on stderr.
     static func exportDevice(_ profile: DeviceProfile) -> Never {
         let device = handover(of: profile)
         print(Introduction.line(device))
-        if device.name != profile.displayName {
-            note(
-                "Its name in the line is \(device.name): a line holds up to \(Introduction.deviceNameMost) bytes of a name, and no joined emoji or hidden characters (--as <name> there saves it under another)"
-            )
-        }
+        noteName(in: device, of: profile)
         note(
             "On the other Mac: roamrun devices add <that line>   (no key is in it; it names the device \(device.peer) on your tailnet)"
         )
@@ -1185,7 +1189,7 @@ extension CLI {
             .value {
             case .saved:
                 note(
-                    "\(far.dnsName) says it connected to \(profile.displayName), and saved it. Whether the pairing was made shows there: roamrun up \(profile.displayName)"
+                    "\(far.dnsName) says it connected to \(profile.displayName), and saved it. Whether the pairing was made shows there: roamrun up, as it says there"
                 )
                 exit(0)
             case .unsaved: stop(
@@ -1585,6 +1589,7 @@ extension CLI {
                     )
                 }
                 print(line)
+                noteName(in: handover, of: profile)
                 note("On \(far.name): roamrun devices add <that line>   then roamrun up, as it says there")
                 exit(1)
             case .deadline: code = .deadline
@@ -1598,6 +1603,7 @@ extension CLI {
         // No line where nothing was tried: a script that goes on would save a device that isn't paired.
         guard why == .carried else { exit(1) }
         print(Introduction.line(handover))
+        noteName(in: handover, of: profile)
         note(
             "On \(far.name): roamrun devices add <that line>   then roamrun up, as it says there   (that shows whether the pairing was made)"
         )

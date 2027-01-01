@@ -210,13 +210,16 @@ import Testing
         ("👩\u{200D}💻 iPhone", "👩💻 iPhone"),
         (String(repeating: "開", count: 30), String(repeating: "開", count: 21)),
         (String(repeating: "n", count: 63) + " n", String(repeating: "n", count: 63)),
+        (String(repeating: "n", count: 64), String(repeating: "n", count: 63)),
         ("\u{200E}-x", "x"),
-        ("\u{200D}", "iphone-15-pro")
+        ("\u{200E}-\u{301}x", "\u{301}x"),
+        ("\u{200D}\u{FE0F}", "iphone-15-pro")
     ] {
         var named = saved
         named.displayName = name
+        named.providerHostName = "iphone-15-pro.example.ts.net"
         #expect(Introduction.device(of: named)?.name == sent, "\(name)")
-        #expect(Introduction.unchanged(named, by: device, as: saved), "\(name)")
+        #expect(Introduction.unchanged(named, by: device, as: named), "\(name)")
     }
     var half = saved
     half.txt["authTag"] = nil

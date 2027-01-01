@@ -130,7 +130,7 @@ enum Introduction {
         if let problem = nameProblem(device.name) {
             return .failure(.refused("its name: \(problem)"))
         }
-        guard device.name.utf8.count <= deviceNameMost,
+        guard device.name.utf8.count <= 64,
               shows(device.name) else { return .failure(.refused("its name can't be shown as it is")) }
         let peer = device.peer.lowercased()
         guard (1 ... 253).contains(peer.utf8.count), !peer.hasPrefix("-"), !peer.hasPrefix("."),
@@ -211,24 +211,27 @@ enum Introduction {
         return name.isEmpty ? "RoamRun" : name
     }
 
-    static let deviceNameMost = 64
+    /// What a line is given of a name. One of 64 is read too, but roamrunctl keeps a device under 63 at most.
+    static let deviceNameMost = 63
 
     /// A device's name as its line may hold it, made of the one it has here: joined emoji come apart, a long
-    /// name is cut between characters. `other` when nothing is left.
+    /// name is cut between characters. `other` when nothing that shows is left.
     static func deviceName(_ wanted: String, or other: String) -> String {
         var shown = String.UnicodeScalarView()
-        shown.append(contentsOf: wanted.unicodeScalars.filter {
-            shows(String($0))
-        })
+        shown.append(contentsOf: wanted.unicodeScalars
+            .filter {
+                shows(String($0))
+            }
+            .drop {
+                $0 == "-" || $0.properties.isWhitespace
+            })
         var name = ""
-        for character in String(shown).drop(while: {
-            $0 == "-" || $0.isWhitespace
-        }) {
+        for character in String(shown) {
             guard name.utf8.count + String(character).utf8.count <= deviceNameMost else { break }
             name.append(character)
         }
         name = name.trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? other : name
+        return name.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) ? other : name
     }
 
     /// Whether text reads on a screen as what it is: no control characters, none that format
