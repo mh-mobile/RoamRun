@@ -857,12 +857,13 @@ enum CLI {
         p.displayName.hasPrefix("-") ? p.id.uuidString : shellName(p.displayName)
     }
 
-    /// A name as it must be typed in a shell: 'iPhone mh', 'it'\''s'.
+    /// A name as it must be typed in a shell: 'iPhone mh', 'it'\''s'. `.literal`: else a quote with an accent
+    /// over it isn't found, and ends the quoting early.
     nonisolated static func shellName(_ name: String) -> String {
         guard name.isEmpty || !name.allSatisfy({
             $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0))
         }) else { return name }
-        return "'" + name.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        return "'" + name.replacingOccurrences(of: "'", with: #"'\''"#, options: .literal) + "'"
     }
 
     /// Global skill directories of agents that follow the Agent Skills layout.

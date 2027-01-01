@@ -8,6 +8,8 @@ import Testing
     #expect(CLI.shellName("MyiPhone") == "MyiPhone")
     #expect(CLI.shellName("iPhone mh") == "'iPhone mh'")
     #expect(CLI.shellName("Hiro's \"iPad\" $1") == #"'Hiro'\''s "iPad" $1'"#)
+    // A quote with an accent over it is one character to Swift, and a quote to the shell.
+    #expect(CLI.shellName("a'\u{301};b") == "'a'\\''\u{301};b'")
 }
 
 // MARK: - Install: which signing a provisioning profile allows

@@ -64,13 +64,10 @@ enum CLIInstaller {
             try? fm.removeItem(atPath: linkPath)
             try fm.createSymbolicLink(atPath: linkPath, withDestinationPath: target)
         } catch {
-            let q = { (s: String) in
-                "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
-            }
             // Same rule as root: only an absent path or a link to RoamRun may be replaced.
-            let l = q(linkPath)
-            let shell = "mkdir -p /usr/local/bin && { { [ ! -e \(l) ] && [ ! -L \(l) ]; } || { [ -L \(l) ] && readlink \(l) | grep -q '/RoamRun$'; }; } && ln -sfh \(q(target)) \(l)"
-            let script = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
+            let l = CLI.shellName(linkPath)
+            let shell = "mkdir -p /usr/local/bin && { { [ ! -e \(l) ] && [ ! -L \(l) ]; } || { [ -L \(l) ] && readlink \(l) | grep -q '/RoamRun$'; }; } && ln -sfh \(CLI.shellName(target)) \(l)"
+            let script = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\", options: .literal).replacingOccurrences(of: "\"", with: "\\\"", options: .literal))\" with administrator privileges"
             var err: NSDictionary?
             NSAppleScript(source: script)?.executeAndReturnError(&err)
             if let err {
