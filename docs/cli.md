@@ -69,7 +69,9 @@ What each command does, more exactly:
   device when a script needs the answer for that one. `--wait N` waits up to N seconds; it can
   return a few seconds late, because each round asks `devicectl` once.
 - `doctor` takes a name too. Without one it checks the devices that have a bridge running, or all
-  of them if none has.
+  of them if none has. On a Mac without Xcode, a device paired for device control whose bridge is off is
+  judged by device control alone: the bridge being off is no fault there, and device control that
+  isn't connected is.
 - `run` builds the Xcode project in the current folder with `-allowProvisioningUpdates`, so like
   Xcode it may create provisioning profiles. `--scheme` is needed only when there are several;
   `--workspace`, `--project` and `--configuration` (default `Debug`) are also taken. A scheme that
