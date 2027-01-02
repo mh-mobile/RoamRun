@@ -80,7 +80,8 @@ extension CLI {
     /// The display name is user/network supplied: keep it to one safe path component.
     static func fileSafe(_ name: String) -> String {
         String(name.map {
-            $0.isLetter || $0.isNumber || "-_ ".contains($0) ? $0 : "_"
+            // Some letters (U+0D4E) make one `Character` with a "/" after them.
+            ($0.isLetter || $0.isNumber || "-_ ".contains($0)) && !$0.unicodeScalars.contains("/") ? $0 : "_"
         })
     }
 

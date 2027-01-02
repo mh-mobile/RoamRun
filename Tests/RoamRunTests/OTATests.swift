@@ -259,6 +259,10 @@ extension TimingSensitive {
     // A climb out has its dots dropped, so the path can no longer name a parent.
     #expect(OTAServer.segments("/../../etc/passwd") == ["etc", "passwd"])
     #expect(OTAServer.segments("/a/./b") == ["a", "b"])
+    // A combining mark after "/" or "." doesn't hide it.
+    #expect(OTAServer.segments("/a/\u{301}b/.\u{301}c") == ["a", "\u{301}b"])
+    #expect(OTAServer.request("GET /x?\u{301}y HTTP/1.1\r\nHost: a\r\n").1 == "/x")
+    #expect(OTAServer.request("GET / HTTP/1.1\r\nHost: a\r\nHost:\u{301} b\r\n").2 == nil)
     let (method, path, host) = OTAServer.request("GET /x/y?z=1 HTTP/1.1\r\nHost: mac.ts.net\r\n\r\n")
     #expect(method == "GET")
     #expect(path == "/x/y")

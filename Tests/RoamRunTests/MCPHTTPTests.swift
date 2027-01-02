@@ -172,6 +172,7 @@ private func status(_ answer: String) -> Int {
     #expect(status(served
             .ask("GET /.well-known/oauth-authorization-server HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n")) == 404)
     #expect(status(served.post(call, headers: bearer + "Origin: https://example.com\r\n")) == 403)
+    #expect(status(served.post(call, headers: bearer + "Origin:\u{301}https://example.com\r\n")) == 403)
     #expect(status(served
             .ask("POST /mcp HTTP/1.1\r\nHost: elsewhere.example:\(port)\r\n\(bearer)Content-Length: 2\r\n\r\n{}")) ==
         400)

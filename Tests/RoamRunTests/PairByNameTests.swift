@@ -679,6 +679,7 @@ extension TimingSensitive {
         return false
     }
     #expect(Introduction.hostName("RoamRun (Studio)") == "RoamRun (Studio)")
+    #expect(Introduction.hostName("RoamRun (a=\u{301}b\\\u{301}c)") == "RoamRun (abc)")
     for name in [
         "RoamRun (" + String(repeating: "x", count: 54) + ")",
         "RoamRun (" + String(repeating: "開", count: 18) + ")",

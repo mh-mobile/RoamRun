@@ -312,6 +312,7 @@ private func parsed(_ s: String) -> Result<CLI.Parsed, CLI.ArgumentError> {
     let blue = profile("iPhone 🔵"), red = profile("iPhone 🔴")
     #expect([blue].nameProblem(red.displayName) == nil)
     #expect(CLI.fileSafe(blue.displayName) == CLI.fileSafe(red.displayName))
+    #expect(!CLI.fileSafe("a\u{0D4E}/b").unicodeScalars.contains("/"))
     #expect(CLI.detachedLog(blue) != CLI.detachedLog(red))
     #expect(CLI.detachedLog(blue).lastPathComponent == "iPhone _-\(blue.id.uuidString.prefix(8)).log")
     // A long name: its file still fits in a name's 255 bytes, `.1` of the previous run's too.

@@ -111,6 +111,10 @@ import Testing
     } && bad {
         $0.instance = "a=b"
     } && bad {
+        $0.instance = "a=\u{301}b"
+    } && bad {
+        $0.txt["name"] = "a\\\u{301}b"
+    } && bad {
         $0.instance = String(repeating: "n", count: 64)
     } && bad {
         $0.instance = "a\u{202E}b"

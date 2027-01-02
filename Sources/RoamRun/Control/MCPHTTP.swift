@@ -298,7 +298,10 @@ final class MCPHTTP: @unchecked Sendable {
                 String(rest[$0...])
             } ?? "/"
         }
-        let path = target.split(separator: "?", omittingEmptySubsequences: false).first.map(String.init) ?? "/"
+        let path = target.unicodeScalars
+            .split(separator: "?", omittingEmptySubsequences: false)
+            .first
+            .map(String.init) ?? "/"
         var headers: [(String, String)] = []
         while true {
             let line: String
@@ -311,12 +314,13 @@ final class MCPHTTP: @unchecked Sendable {
             if line.isEmpty {
                 break
             }
-            guard let colon = line.firstIndex(of: ":") else { return .failure(400) }
+            // By bytes: with a combining mark after it, ":" is another `Character`.
+            guard let colon = line.utf8.firstIndex(of: UInt8(ascii: ":")) else { return .failure(400) }
             let name = line[..<colon]
             guard !name.isEmpty, !name.contains(where: \.isWhitespace) else { return .failure(400) }
             headers.append((
                 name.lowercased(),
-                line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                line[line.utf8.index(after: colon)...].trimmingCharacters(in: .whitespaces)
             ))
         }
         return .success(Request(method: words[0], path: path, headers: headers))
