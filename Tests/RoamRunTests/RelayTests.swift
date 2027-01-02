@@ -699,7 +699,12 @@ extension TimingSensitive {
             let server = try EchoServer()
             let upstream = await server.start()
             defer { server.stop() }
-            let relay = try await startedRelay(upstream: upstream, spare: true)
+            let now = OSAllocatedUnfairLock(initialState: UInt64(100e9))
+            let relay = try await startedRelay(upstream: upstream, spare: true, clock: {
+                now.withLock {
+                    $0
+                }
+            })
             defer { relay.stop() }
             let c = try #require(await openEcho(port: relay.localPort))
             defer { c.cancel() }
@@ -707,7 +712,9 @@ extension TimingSensitive {
                 relay.openCount == 1
             })
             #expect(!relay.quiet(for: 0.3))
-            try await Task.sleep(for: .milliseconds(400))
+            now.withLock {
+                $0 += 400_000_000
+            }
             #expect(relay.openCount == 1 && relay.quiet(for: 0.3))
             #expect(await echo(c, Data("hi".utf8)) == Data("hi".utf8))
             #expect(!relay.quiet(for: 0.3))
@@ -742,7 +749,14 @@ extension TimingSensitive {
             let silent = try EchoServer(silent: true)
             let upstream = await silent.start()
             defer { silent.stop() }
-            let relay = try await startedRelay(upstream: upstream, spare: true)
+            // By a clock moved here: on a busy Mac the 0.3 s after the write went by between two looks.
+            let now = OSAllocatedUnfairLock(initialState: UInt64(100e9))
+            let clock: @Sendable () -> UInt64 = {
+                now.withLock {
+                    $0
+                }
+            }
+            let relay = try await startedRelay(upstream: upstream, spare: true, clock: clock)
             defer { relay.stop() }
             let c = try #require(await openEcho(port: relay.localPort))
             defer { c.cancel() }
@@ -750,7 +764,10 @@ extension TimingSensitive {
                 relay.openCount == 1
             })
             #expect(!relay.heardFromDevice(within: 30)) // just opened: nothing from the device yet
-            try await Task.sleep(for: .milliseconds(400))
+            now.withLock {
+                $0 += 400_000_000
+            }
+            #expect(relay.quiet(for: 0.3))
             c.send(content: Data("heartbeat".utf8), completion: .contentProcessed { _ in })
             #expect(try await eventually {
                 !relay.quiet(for: 0.3)
@@ -760,11 +777,13 @@ extension TimingSensitive {
             let talker = try EchoServer()
             let answering = await talker.start()
             defer { talker.stop() }
-            let live = try await startedRelay(upstream: answering, spare: true)
+            let live = try await startedRelay(upstream: answering, spare: true, clock: clock)
             defer { live.stop() }
             let l = try #require(await openEcho(port: live.localPort))
             defer { l.cancel() }
-            try await Task.sleep(for: .milliseconds(400))
+            now.withLock {
+                $0 += 400_000_000
+            }
             #expect(await echo(l, Data("heartbeat".utf8)) == Data("heartbeat".utf8))
             #expect(live.heardFromDevice(within: 0.3)) // a device that answers is heard
         }
