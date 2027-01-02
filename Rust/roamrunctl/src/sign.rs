@@ -138,7 +138,8 @@ pub fn ask(signer: &str, name: &str, what: &[u8]) -> Result<[u8; 64], String> {
 
 /// What the machine at `ip` signs for this one, as it says it: None where it doesn't answer as one that does.
 fn asked(ip: Ipv4Addr) -> Option<String> {
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((ip, PORT)), Duration::from_millis(800)).ok()?;
+    // Long enough for a slow way, and for a first packet that is lost and sent again.
+    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((ip, PORT)), Duration::from_millis(2500)).ok()?;
     stream.write_all(format!("{PREFIX}devices?\n").as_bytes()).ok()?;
     read_line(&stream, MAX_ANSWER, Duration::from_secs(3))?.strip_prefix(&format!("{PREFIX}devices ")).map(str::to_string)
 }
