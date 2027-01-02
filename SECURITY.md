@@ -35,10 +35,18 @@ bounded.
   device's UDID included, goes to that Mac unless the connection leaves by a VPN
   interface with a Tailscale address (100.64.0.0/10): with Tailscale off, its address
   is dialed on the local network, where another machine could answer.
-- **Four commands take a connection from another host, each only while it runs:**
-  `roamrun pair introduce`, from the device's LAN, and `roamrun pair xcode --with`,
-  `roamrun pair control --with` and `roamrun share --allow`, from one Mac of the tailnet
-  (the next point, the one on device control, and the one on USB sharing below). The app takes
+- **These listen for another host, each only while it runs or waits:**
+  `roamrun pair introduce`, for the device on this Mac's LAN; `roamrun pair xcode --with` and
+  `roamrun pair control --with`, for the one machine of the tailnet they name (a computer that introduces
+  the device, or the device itself: the next point and the one on device control); `roamrun share --allow`,
+  for one Mac of the tailnet (the point on USB sharing below); **Set Up…** and
+  `roamrun key create`, for the device to pair, on every interface; and `roamrun mcp --http`, for those of
+  the tailnet that `--allow` names. The pages of `roamrun ota` are there for the whole tailnet while the
+  app runs, and Tailscale's own entry for them stays after a crash (the point on them below). roamrunctl
+  listens in its `mcp --http`, `view` and `sign` (each has its point below), and while it pairs:
+  `pair introduce`, for the device on the LAN, and `pair control`, for the device (`--to`) or for one
+  machine of the tailnet (`--with`). The Introducer app listens while it stands in for a Mac, and
+  answers the device it is on alone. The app takes
   what `share` takes while it shares a device itself, with its USB Sharing window closed too.
   `pair introduce` lets a Mac that was never on the device's network pair with it:
   for five minutes at most it announces that Mac's offer to pair on this Mac's LAN
@@ -185,7 +193,7 @@ bounded.
   What stops device control is its switch on the device's page. While **Set Up…** or
   `roamrun key create` waits (and only then), the Mac announces itself on the
   local network (`_remotepairing-pairable-host._tcp`, as "RoamRun (the Mac's name)", or for
-  `key create` the name given to `--as`, else "RoamRun (the file's name)") and listens on a port, on every interface, for the device
+  `key create` the name given to `--as`, else "RoamRun (the file's name)", a long one cut) and listens on a port, on every interface, for the device
   to pair; the six-digit code is what keeps another device from pairing instead —
   one that did would be given nothing, and its pairing is kept only if it names
   itself as the device you set up. The connection itself goes from the Mac to the
@@ -309,7 +317,9 @@ bounded.
   while the RoamRun app runs or when it, or another server with `--allow-install`, starts. An
   install the app doesn't begin leaves it. Whoever is let in can look, operate and launch on every
   device switched on in the app, and with `--allow-install` replace its apps with any app signed
-  for it.
+  for it. With `--allow-ota` instead it operates no device: they can put an `.ipa` they send on the
+  page of `roamrun ota`, which the whole tailnet can open, in place of a build of the same version and
+  number there too, and the answer names your saved devices.
 - **roamrunctl can serve its MCP tools over HTTP.** `roamrunctl mcp --http <port> --allow
   <who> [--allow <who>…] <devices>…`, started by a person and ended with Ctrl-C, listens on the machine's
   Tailscale IPv4 address only, and doesn't start as root (not checked on Windows). A caller
