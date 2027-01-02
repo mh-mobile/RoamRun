@@ -277,6 +277,7 @@ final class MCPHTTP: @unchecked Sendable {
     }
 
     /// The request line and the headers, to the empty line. A target in absolute form is taken by its path.
+    /// Read by scalars and bytes: with a combining mark after it, ":" is another `Character`.
     static func head(_ reader: Reader) -> Result<Request, Refused> {
         var left = headMost
         var first = ""
@@ -288,17 +289,20 @@ final class MCPHTTP: @unchecked Sendable {
             left -= first.utf8.count + 2
             guard left >= 0 else { return .failure(431) }
         }
-        let words = first.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        let words = first.unicodeScalars.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         guard words.count == 3 else { return .failure(400) }
         guard words[2].hasPrefix("HTTP/1.") else { return .failure(505) }
         var target = words[1]
         if target.hasPrefix("http://") {
             let rest = target.dropFirst(7)
-            target = rest.firstIndex(of: "/").map {
+            target = rest.utf8.firstIndex(of: UInt8(ascii: "/")).map {
                 String(rest[$0...])
             } ?? "/"
         }
-        let path = target.split(separator: "?", omittingEmptySubsequences: false).first.map(String.init) ?? "/"
+        let path = target.unicodeScalars
+            .split(separator: "?", omittingEmptySubsequences: false)
+            .first
+            .map(String.init) ?? "/"
         var headers: [(String, String)] = []
         while true {
             let line: String
@@ -311,12 +315,13 @@ final class MCPHTTP: @unchecked Sendable {
             if line.isEmpty {
                 break
             }
-            guard let colon = line.firstIndex(of: ":") else { return .failure(400) }
+            guard let colon = line.utf8.firstIndex(of: UInt8(ascii: ":")) else { return .failure(400) }
             let name = line[..<colon]
-            guard !name.isEmpty, !name.contains(where: \.isWhitespace) else { return .failure(400) }
+            guard !name.isEmpty,
+                  !name.unicodeScalars.contains(where: \.properties.isWhitespace) else { return .failure(400) }
             headers.append((
                 name.lowercased(),
-                line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                line[line.utf8.index(after: colon)...].trimmingCharacters(in: .whitespaces)
             ))
         }
         return .success(Request(method: words[0], path: path, headers: headers))

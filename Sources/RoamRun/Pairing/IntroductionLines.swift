@@ -67,11 +67,7 @@ enum Introduction {
         {
             return .failure(.refused(problem))
         }
-        guard !read.instance.isEmpty, read.instance.utf8.count <= 63, shows(read.instance), !read.instance.contains(
-            "="
-        ),
-            !read.instance.contains("\\")
-        else {
+        guard !read.instance.isEmpty, read.instance.utf8.count <= 63, canAnnounce(read.instance) else {
             return .failure(.refused("the name it announces under can't be used as it is"))
         }
         return .success(read)
@@ -187,8 +183,7 @@ enum Introduction {
             case "model": ok = (1 ... 40).contains(value.utf8.count) && value.unicodeScalars.allSatisfy {
                     $0.isASCII && (CharacterSet.alphanumerics.contains($0) || ",._-".unicodeScalars.contains($0))
                 }
-            case "name": ok = (1 ... 63).contains(value.utf8.count) && shows(value) && !value.contains("=") && !value
-                .contains("\\")
+            case "name": ok = (1 ... 63).contains(value.utf8.count) && canAnnounce(value)
             default: ok = (1 ... 6).contains(value.utf8.count) && value.unicodeScalars.allSatisfy {
                     ("0" ... "9").contains($0)
                 }
@@ -204,7 +199,7 @@ enum Introduction {
     /// not hold is left out, and it is cut — between characters — to the length one may have.
     static func hostName(_ wanted: String) -> String {
         var name = ""
-        for character in wanted where shows(String(character)) && character != "=" && character != "\\" {
+        for character in wanted where canAnnounce(String(character)) {
             guard name.utf8.count + String(character).utf8.count <= 63 else { break }
             name.append(character)
         }
@@ -243,6 +238,13 @@ enum Introduction {
                  .unassigned: return false
             default: return true
             }
+        }
+    }
+
+    /// A name `dns-sd` takes as it is. By scalars: with an accent after it, "=" is another `Character`.
+    private static func canAnnounce(_ name: String) -> Bool {
+        shows(name) && !name.unicodeScalars.contains {
+            $0 == "=" || $0 == "\\"
         }
     }
 
@@ -329,7 +331,7 @@ extension Introduction {
     static func announced(_ offer: Offer, as tailscaleName: String) -> Offer {
         var out = offer
         let name = String(tailscaleName.prefix(63))
-        if !name.isEmpty, shows(name), !name.contains("="), !name.contains("\\") {
+        if !name.isEmpty, canAnnounce(name) {
             out.txt["name"] = name
         }
         return out

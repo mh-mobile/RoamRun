@@ -260,18 +260,18 @@ final class OTAServer: @unchecked Sendable {
     }
 
     /// (method, path, host). The path is whatever came in; `resolve` decides
-    /// whether it names anything we serve.
+    /// whether it names anything we serve. Read by bytes: with a combining mark after it, ":" is another `Character`.
     static func request(_ head: String) -> (String, String, String?) {
         let lines = head.split(separator: "\r\n", omittingEmptySubsequences: false)
         let parts = (lines.first ?? "").split(separator: " ")
         let hosts = lines.dropFirst().filter {
-            $0.lowercased().hasPrefix("host:")
+            $0.lowercased().utf8.starts(with: "host:".utf8)
         }
         // Two of them is a request two proxies would read differently; neither is
         // iOS, so refuse rather than pick.
         let host = hosts.count == 1
-            ? hosts[0].dropFirst("host:".count).trimmingCharacters(in: .whitespaces) : nil
-        let path = parts.count > 1 ? String(parts[1]).split(separator: "?").first.map(String.init) ?? "/" : "/"
+            ? String(Substring(hosts[0].utf8.dropFirst("host:".utf8.count))).trimmingCharacters(in: .whitespaces) : nil
+        let path = parts.count > 1 ? parts[1].unicodeScalars.split(separator: "?").first.map(String.init) ?? "/" : "/"
         return (parts.first.map(String.init) ?? "", path, host.flatMap(hostLike))
     }
 
@@ -356,13 +356,15 @@ final class OTAServer: @unchecked Sendable {
         }
     }
 
-    /// Path components, with anything that could climb out of the directory gone.
+    /// Path components, with anything that could climb out of the directory gone. By scalars, as the file
+    /// system reads them.
     static func segments(_ path: String) -> [String] {
-        path.split(separator: "/")
-            .map(String.init)
+        path.unicodeScalars
+            .split(separator: "/")
             .filter {
-                !$0.hasPrefix(".") && !$0.contains("\0")
+                $0.first != "." && !$0.contains("\0")
             }
+            .map(String.init)
     }
 
     // MARK: - Writing
