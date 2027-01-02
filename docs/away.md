@@ -40,3 +40,55 @@ Checker" (Diagnostics) there made it faster.
 
 The agent features in the table send your conversation through each service's servers. Check your
 company's policy before using them on a work Mac.
+
+## Keeping a bridge running with nobody at the Mac
+
+`roamrun up <name> -d` survives closing the terminal, but not a restart, and nothing starts it again
+if it exits. For a Mac left at home, a LaunchAgent can do both. Save this as
+`~/Library/LaunchAgents/com.example.roamrun-bridge.plist`, with your device's name as
+`roamrun devices` shows it:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.example.roamrun-bridge</string>
+<key>ProgramArguments</key><array>
+  <string>/Applications/RoamRun.app/Contents/MacOS/RoamRun</string>
+  <string>up</string>
+  <string>iPhone</string>
+</array>
+<key>EnvironmentVariables</key><dict>
+  <key>DEVELOPER_DIR</key><string>/Applications/Xcode.app/Contents/Developer</string>
+</dict>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>30</integer>
+</dict></plist>
+```
+
+```sh
+roamrun down iPhone      # a device takes one bridge: stop the app's or an earlier one first
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.roamrun-bridge.plist
+roamrun status iPhone
+
+# to stop it, and keep it from starting at the next login:
+launchctl bootout gui/$(id -u)/com.example.roamrun-bridge
+rm ~/Library/LaunchAgents/com.example.roamrun-bridge.plist
+```
+
+- Leave out `-d`: launchd has to see the process itself. `roamrun down` alone doesn't stop it for
+  long, as `KeepAlive` starts it again.
+- `DEVELOPER_DIR` matters only where `xcode-select -p` names the Command Line Tools. There `doctor`
+  can't find `devicectl` without it. Set it in the shell too for `doctor`.
+- A LaunchAgent runs only while you are logged in, so after a restart someone has to log in. The Mac
+  also has to stay awake: on power, `caffeinate -s` does that.
+- If the Mac signs an app unattended, macOS may ask for the keychain password when `codesign` uses
+  the key, and the build waits. Answer it once with **Always Allow** before leaving; **Allow** counts
+  only once.
+
+What was run: RoamRun 0.15.0, macOS 27.3.1 and Xcode 27.2, with an iPhone 17 Pro on iOS 27.2.1 on
+another Wi-Fi, through a Tailscale relay. `xcodebuild` and `devicectl device install app` worked from
+a script with the iPhone unlocked, and also locked and charging, up to about 6 minutes after the last
+install. The bridge dropped and came back by itself. A whole night locked, and starting again after a
+restart of the Mac, were not tried.
