@@ -41,7 +41,10 @@ fi
 "$ts" status | head -3
 
 say "RoamRun"
-brew list --cask roamrun >/dev/null 2>&1 || brew install --cask mh-mobile/tap/roamrun
+# One that came from the dmg is used as it is: Homebrew wouldn't install over it.
+[ -d /Applications/RoamRun.app ] || brew list --cask roamrun >/dev/null 2>&1 || brew install --cask mh-mobile/tap/roamrun
+# The app's binary is the command too, where the command isn't linked.
+command -v roamrun >/dev/null || roamrun() { /Applications/RoamRun.app/Contents/MacOS/RoamRun "$@"; }
 roamrun --version
 # The app holds the connection to the device: it has to run, in a session at this Mac's screen.
 open -g -a RoamRun || die "RoamRun didn't open: is somebody logged in at this Mac's screen?"
