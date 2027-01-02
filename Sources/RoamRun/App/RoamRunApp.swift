@@ -128,6 +128,15 @@ struct RoamRunApp: App {
                 .frame(minWidth: 680, minHeight: 500)
         }
         .defaultSize(width: 860, height: 620)
+        // ⌘Q and the app menu: the system's own Quit does nothing while a sheet is open.
+        .commands {
+            CommandGroup(replacing: .appTermination) {
+                Button("Quit RoamRun") {
+                    AppDelegate.quit()
+                }
+                .keyboardShortcut("q")
+            }
+        }
 
         Window("Check for Updates", id: "updates") {
             UpdateWindowView()

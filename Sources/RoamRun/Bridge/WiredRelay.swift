@@ -711,7 +711,7 @@ final class WiredShare: @unchecked Sendable {
     static func portMissing(denied: Bool) -> String {
         "the device's RemotePairing port wasn't found on USB, so the other Mac may not reach the device now. " + (denied
             ? "macOS is blocking access to the local network: turn on every RoamRun, and your terminal "
-            + "app, in System Settings › Privacy & Security › Local Network."
+            + "app, in System Settings › Privacy & Security › Local Network. If they are already on, see Limitations and known issues in the README."
             : "Keep the device unlocked; the share keeps looking.")
     }
 
