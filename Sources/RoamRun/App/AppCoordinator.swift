@@ -1547,7 +1547,7 @@ final class AppCoordinator: ObservableObject {
     /// Whether a failed attempt to open device control's connection is a reason to look for the
     /// device's RemotePairing port (it can move when the device restarts): the device answered
     /// and refused the port — a device away or asleep, which doesn't answer, isn't searched —,
-    /// no bridge is at work on it (one that is finds the port itself: bridgeFindsPort), and it wasn't looked for
+    /// no bridge has the port or finds it itself (bridgeFindsPort), and it wasn't looked for
     /// in the last ten minutes: four times as long after each search that found nothing, up to
     /// a day (on cellular the device refuses every port, and each search spends its data).
     nonisolated static func controlWantsPortScan(
@@ -1565,15 +1565,18 @@ final class AppCoordinator: ObservableObject {
     }
 
     /// Whether a bridge at work finds the device's own port: another process's, when that holds the device
-    /// (this app's then only waits for it), and none over USB.
+    /// (this app's then only waits for it), and none over USB. One that doesn't search (`searches`) has it only while ready;
+    /// where it last saw the device on cellular none is looked for either: every try there is paid for.
     nonisolated static func bridgeFindsPort(other: StatusFile.Entry?,
-                                            own: (status: BridgeStatus, route: WiredPeer?)?) -> Bool
+                                            own: (status: BridgeStatus, network: DeviceNetwork?, route: WiredPeer?)?,
+                                            searches: Bool) -> Bool
     {
         if let other {
-            return other.wiredPeer == nil
+            return other.wiredPeer == nil && (searches || other.ready || other.deviceNetwork == .cellular)
         }
         return own.map {
             $0.route == nil && $0.status != .off && $0.status != .local
+                && (searches || $0.status == .ready || $0.network == .cellular)
         } ?? false
     }
 
@@ -1586,8 +1589,8 @@ final class AppCoordinator: ObservableObject {
             persist()
         }
         let bridgeAtWork = Self.bridgeFindsPort(other: externalBridges[id], own: bridges[id].map {
-            ($0.status, $0.profile.wiredPeer)
-        })
+            ($0.status, memories[id]?.onCellular == true ? .cellular : nil, $0.profile.wiredPeer)
+        }, searches: (bridges[id]?.profile ?? profile).bridgeSearchesPort)
         guard Self.controlWantsPortScan(why: why, bridgeAtWork: bridgeAtWork, lastScan: controlScans[id],
                                         misses: controlScanMisses[id] ?? 0) else { return }
         controlScans[id] = Date()

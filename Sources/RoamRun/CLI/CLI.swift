@@ -95,7 +95,7 @@ enum CLI {
     For a Mac that can't pair itself (not on the device's network):
       key create <name> <file> [--as <label>]
                                      Here, with the device on this Wi‑Fi: pairs once more, as
-                                     <label> in the device's list, and writes that pairing and the
+                                     <label> in the device's list (a long one is cut), and writes that pairing and the
                                      device to <file>. The file is the key: keep it as one.
       key import <file> [--as <name>]
                                      There: saves the device and its pairing (switched on), then removes <file>

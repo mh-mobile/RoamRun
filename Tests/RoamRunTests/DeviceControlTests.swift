@@ -1080,18 +1080,37 @@ private func listenerSoon(
 
 @Test func onlyABridgeStraightToTheDeviceFindsItsPort() {
     let usb = WiredPeer(host: "100.64.0.20")
-    let up = { (route: WiredPeer?) in
-        StatusFile.Entry(pid: 1, cli: true, udid: nil, status: "", detail: "", ready: true, tunnelPorts: [],
-                         updated: .now, state: "ready", wiredPeer: route)
+    let up = { (route: WiredPeer?, ready: Bool) in
+        StatusFile.Entry(pid: 1, cli: true, udid: nil, status: "", detail: "", ready: ready, tunnelPorts: [],
+                         updated: .now, state: ready ? "ready" : "error", wiredPeer: route)
     }
-    #expect(AppCoordinator.bridgeFindsPort(other: up(nil), own: nil))
-    #expect(!AppCoordinator.bridgeFindsPort(other: up(usb), own: nil))
-    #expect(!AppCoordinator.bridgeFindsPort(other: up(usb), own: (.error, nil))) // the app's waits for that `up`
-    #expect(AppCoordinator.bridgeFindsPort(other: nil, own: (.error, nil)))
-    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.ready, usb)))
-    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.local, nil)))
-    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.off, nil)))
-    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: nil))
+    #expect(AppCoordinator.bridgeFindsPort(other: up(nil, true), own: nil, searches: true))
+    #expect(!AppCoordinator.bridgeFindsPort(other: up(usb, true), own: nil, searches: true))
+    #expect(!AppCoordinator.bridgeFindsPort(
+        other: up(usb, true),
+        own: (.error, nil, nil),
+        searches: true
+    )) // the app's waits for that `up`
+    #expect(AppCoordinator.bridgeFindsPort(other: nil, own: (.error, nil, nil), searches: true))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.ready, nil, usb), searches: true))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.local, nil, nil), searches: true))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.off, nil, nil), searches: true))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: nil, searches: true))
+    #expect(AppCoordinator.bridgeFindsPort(other: up(nil, false), own: nil, searches: true))
+    // A Manual IP device's bridge has the port while it is ready, and never looks for one that moved.
+    #expect(AppCoordinator.bridgeFindsPort(other: nil, own: (.ready, nil, nil), searches: false))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.error, nil, nil), searches: false))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.starting, nil, nil), searches: false))
+    #expect(AppCoordinator.bridgeFindsPort(other: up(nil, true), own: (.error, nil, nil), searches: false))
+    #expect(!AppCoordinator.bridgeFindsPort(other: up(nil, false), own: (.error, nil, nil), searches: false))
+    // Last seen on cellular, also once the bridge began again: every try there is paid for.
+    #expect(AppCoordinator.bridgeFindsPort(other: nil, own: (.error, .cellular, nil), searches: false))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.off, .cellular, nil), searches: false))
+    #expect(AppCoordinator.bridgeFindsPort(other: nil, own: (.waiting, .cellular, nil), searches: false))
+    #expect(!AppCoordinator.bridgeFindsPort(other: nil, own: (.waiting, nil, nil), searches: false))
+    var paused = up(nil, false)
+    (paused.state, paused.network) = ("waiting", "cellular")
+    #expect(AppCoordinator.bridgeFindsPort(other: paused, own: nil, searches: false))
 }
 
 /// Device control looks for a device's port itself only when no bridge does, only when the

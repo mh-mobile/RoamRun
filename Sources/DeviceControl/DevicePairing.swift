@@ -25,7 +25,7 @@ public final class DevicePairing: @unchecked Sendable {
 
     private let pairing: OpaquePointer
     private let advert: DNSServiceRef?
-    /// What the device's Settings lists this Mac as.
+    /// What the device's Settings lists this Mac as: a long name is cut to what the pairing holds.
     public let name: String
     /// Where it listens and what would be announced of it: what another Mac announces in its stead.
     public let port: UInt16
@@ -54,7 +54,7 @@ public final class DevicePairing: @unchecked Sendable {
         }
         self.pairing = listening
         self.advert = nil
-        self.name = name
+        self.name = txt["name"] ?? name
         self.port = port
         self.txt = txt
     }
@@ -105,7 +105,7 @@ public final class DevicePairing: @unchecked Sendable {
         }
         self.pairing = listening
         self.advert = advert
-        self.name = name
+        self.name = txt["name"] ?? name
         self.port = UInt16(exactly: port) ?? 0
         self.txt = txt
         whole = true
