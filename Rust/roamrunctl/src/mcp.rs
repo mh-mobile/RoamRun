@@ -502,9 +502,9 @@ impl Server {
         if tool == "install_status" { return self.install_status(&name, arguments["install"].as_str()).map(text) }
         // Its connection is the install's meanwhile.
         if let Some(busy) = self.installing(&name) { return Err(busy) }
-        // One that is open is known, and one offered over HTTP is saved here (held to it above): asking what there is
+        // One that is open or saved here is known, as is one offered over HTTP (held to it above): asking what there is
         // would run Tailscale and ask every machine that might sign, in the device's turn.
-        if self.offered.is_none() && !self.open.contains_key(&name) {
+        if self.offered.is_none() && !self.open.contains_key(&name) && device::mark(&name).is_none() {
             let names = device::names()?;
             if !names.contains(&name) { return Err(format!("no such device “{name}”: `devices` lists what there is, and says where a machine that should sign isn't found")); }
         }

@@ -54,7 +54,7 @@ impl Relay {
         }
         let token = match token_file {
             Some(path) => Some(crate::http::token(path)?),
-            None => std::env::var(TOKEN).ok().map(|token| token.trim().to_string()).filter(|token| !token.is_empty()),
+            None => std::env::var(TOKEN).ok().map(|token| crate::http::bare(&token)).filter(|token| !token.is_empty()),
         };
         Ok(Relay { host: host.to_string(), token, noun, sent: std::cell::Cell::new(false) })
     }
@@ -92,7 +92,12 @@ impl Relay {
             None => {
                 let mut stream = Err(format!("{noun} at {}: no IPv4 address", self.host));
                 for at in self.host.to_socket_addrs().map_err(failed)?.filter(SocketAddr::is_ipv4) {
-                    stream = TcpStream::connect_timeout(&at, CONNECT.min(left()?)).map_err(failed);
+                    let wait = CONNECT.min(left()?);
+                    stream = TcpStream::connect_timeout(&at, wait).map_err(|e| match e.kind() {
+                        std::io::ErrorKind::TimedOut if wait < CONNECT => out(),
+                        std::io::ErrorKind::TimedOut => format!("{noun} at {}: no connection within {} s", self.host, CONNECT.as_secs()),
+                        _ => failed(e),
+                    });
                     if stream.is_ok() { break }
                 }
                 stream?

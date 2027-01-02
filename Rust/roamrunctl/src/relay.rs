@@ -9,16 +9,16 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::Semaphore;
 
-/// Listens on `port` or one of the next twenty.
+/// Listens on `port` or one of the next twenty, or on whichever the system gives: Windows can hold all of those back.
 pub async fn listen(local: Ipv4Addr, port: u16) -> Result<TcpListener, String> {
     let mut why = String::new();
-    for p in port..=port.saturating_add(20) {
+    for p in (port..=port.saturating_add(20)).chain([0]) {
         match TcpListener::bind(SocketAddr::from((local, p))).await {
             Ok(l) => return Ok(l),
             Err(e) => why = e.to_string(),
         }
     }
-    Err(format!("no port of {port}–{} on {local} could be listened on ({why})", port.saturating_add(20)))
+    Err(format!("no port on {local} could be listened on ({why})"))
 }
 
 /// What the relay says, and what else ends the wait for a pairing.
@@ -127,6 +127,14 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(mut from: R, mut to: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn listens_on_any_port_once_those_it_wants_are_taken() {
+        // 65535 is the last there is: taken, none follows it. (Another's just now: it may be let go before the next line.)
+        let Ok(_taken) = TcpListener::bind((Ipv4Addr::LOCALHOST, 65535)).await else { return };
+        let listener = listen(Ipv4Addr::LOCALHOST, 65535).await.unwrap();
+        assert!(![0, 65535].contains(&listener.local_addr().unwrap().port()));
+    }
 
     async fn pair() -> (TcpStream, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

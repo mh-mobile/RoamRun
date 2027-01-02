@@ -97,12 +97,16 @@ pub fn token(path: &Path) -> Result<String, String> {
         if meta.permissions().mode() & 0o077 != 0 { return Err(format!("{} can be read by others than its owner: chmod 600 it", path.display())) }
     }
     let _ = meta;
-    let token = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?.trim().to_string();
+    let token = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let token = bare(&token);
     if token.len() < 32 || token.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(format!("{}: a token is 32 characters or more on one line (`openssl rand -hex 32`, say)", path.display()));
     }
     Ok(token)
 }
+
+/// A token as it was kept: without the mark a Windows editor may begin a UTF-8 file with, and the space around it.
+pub fn bare(token: &str) -> String { token.trim_start_matches('\u{feff}').trim().to_string() }
 
 /// What a caller sent, as the log shows it: no control characters (a newline, a terminal's escape), 200 at most.
 pub(crate) fn printable(said: &str) -> String {
@@ -851,6 +855,8 @@ mod tests {
             assert!(token(&file).unwrap_err().contains("chmod 600"));
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
+        assert_eq!(token(&file).as_deref(), Ok("0123456789abcdef0123456789abcdef"));
+        std::fs::write(&file, "\u{feff}0123456789abcdef0123456789abcdef\r\n").unwrap();
         assert_eq!(token(&file).as_deref(), Ok("0123456789abcdef0123456789abcdef"));
         std::fs::write(&file, "short").unwrap();
         assert!(token(&file).is_err());
