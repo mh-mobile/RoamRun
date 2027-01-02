@@ -180,6 +180,15 @@ private func status(_ answer: String) -> Int {
     #expect(status(unauthorized) == 401 && unauthorized.contains("WWW-Authenticate: Bearer"))
     #expect(status(served.post(call, headers: "Authorization: Bearer wrong\r\n")) == 401)
     #expect(status(served.ask("GET /mcp HTTP/1.1\r\nHost: mac.tail.ts.net:\(port)\r\n\(bearer)\r\n")) == 405)
+    // A combining mark after a symbol of the request line doesn't hide it.
+    for (line, expected) in [
+        ("GET /mcp?\u{301}q HTTP/1.1", 405),
+        ("GET http://mac/\u{301}x/mcp HTTP/1.1", 404),
+        ("GET /mcp? \u{301}x HTTP/1.1", 400)
+    ] {
+        #expect(status(served.ask("\(line)\r\nHost: 127.0.0.1:\(port)\r\n\(bearer)\r\n")) == expected, "\(line)")
+    }
+    #expect(status(served.post(call, headers: bearer + "X\u{0D4E} : y\r\n")) == 400)
     #expect(status(served.post(call, headers: bearer + "MCP-Protocol-Version: 2026-07-28\r\n")) == 400)
     #expect(status(served.post("[1]", headers: bearer)) == 400)
     #expect(status(served.post("{", headers: bearer)) == 400)
