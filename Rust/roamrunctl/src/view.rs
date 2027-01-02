@@ -43,7 +43,7 @@ const PAGE_QUIET: Duration = if cfg!(test) { Duration::from_secs(2) } else { Dur
 const PING_EVERY: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(5) };
 /// Inputs from one page waiting their turn, at most: more are refused, not kept for minutes.
 const INPUTS_WAITING: usize = 20;
-/// A message from the page, at most.
+/// A message from the page, at most; the page sends no longer one (`LONGEST_MESSAGE`).
 const MESSAGE: usize = 64 * 1024;
 /// Off: no frame acks and no receiver reports go back to the device (to compare a stream without them).
 pub const FEEDBACK: &str = "ROAMRUNCTL_VIEW_FEEDBACK";
@@ -693,7 +693,8 @@ fn input(message: &Value) -> Result<Input, String> {
             Ok(Input::Pinch((at("x")?, at("y")?), scale, degrees, ms as u32))
         }
         "type" => Ok(Input::Type(word("text")?)),
-        "paste" => Ok(Input::Paste(word("text")?)),
+        // As long as a message may be: `word`'s limit is that of typing.
+        "paste" => message["text"].as_str().filter(|s| !s.is_empty()).map(|s| Input::Paste(s.to_string())).ok_or("text: some text".to_string()),
         "press" => Ok(Input::Press(word("button")?)),
         other => Err(format!("nothing is done for {:?}", http::printable(other))),
     }
@@ -905,8 +906,29 @@ enum Message {
     Other,
 }
 
-/// One message of the page's: masked, whole (not in pieces), `MESSAGE` bytes at most.
+/// One message of the page's, `MESSAGE` bytes at most: whole, or in the pieces a browser sends a long one in.
 fn read_message(reader: &mut impl Read) -> Result<Message, String> {
+    let mut begun: Option<(u8, Vec<u8>)> = None;
+    loop {
+        let (last, opcode, payload) = read_frame(reader, MESSAGE - begun.as_ref().map_or(0, |(_, so_far)| so_far.len()))?;
+        match (opcode, &mut begun) {
+            (8, _) => return Ok(Message::Close),
+            // A ping or pong between the pieces.
+            (9.., Some(_)) => continue,
+            (0, Some((_, so_far))) => so_far.extend(payload),
+            (1..=7, None) | (9.., None) => begun = Some((opcode, payload)),
+            _ => return Err("a piece of no message".into()),
+        }
+        if !last { continue }
+        return Ok(match begun {
+            Some((1, text)) => Message::Text(String::from_utf8(text).map_err(|_| "text that isn't UTF-8")?),
+            _ => Message::Other,
+        });
+    }
+}
+
+/// One frame, masked, of `room` bytes at most: whether it ends its message, what it is, and what it carries.
+fn read_frame(reader: &mut impl Read, room: usize) -> Result<(bool, u8, Vec<u8>), String> {
     let mut head = [0u8; 2];
     reader.read_exact(&mut head).map_err(|_| "gone".to_string())?;
     let (last, opcode, masked) = (head[0] & 0x80 != 0, head[0] & 0x0f, head[1] & 0x80 != 0);
@@ -916,18 +938,13 @@ fn read_message(reader: &mut impl Read) -> Result<Message, String> {
         n => n as u64,
     };
     if !masked { return Err("an unmasked message".into()) }
-    if !last || opcode == 0 { return Err("a message in pieces".into()) }
-    if length > MESSAGE as u64 { return Err("a message too long".into()) }
+    if length > room as u64 { return Err("a message too long".into()) }
     let mut mask = [0u8; 4];
     reader.read_exact(&mut mask).map_err(|_| "gone")?;
     let mut payload = vec![0u8; length as usize];
     reader.read_exact(&mut payload).map_err(|_| "gone")?;
     for (i, b) in payload.iter_mut().enumerate() { *b ^= mask[i % 4] }
-    Ok(match opcode {
-        1 => Message::Text(String::from_utf8(payload).map_err(|_| "text that isn't UTF-8")?),
-        8 => Message::Close,
-        _ => Message::Other,
-    })
+    Ok((last, opcode, payload))
 }
 
 type Described = (String, (u32, u32));
@@ -1098,7 +1115,16 @@ mod tests {
         // Unmasked, with bytes enough after it to be read as a mask: refused all the same.
         let unmasked = [ws_frame(1, b"unmasked"), vec![0; 4]].concat();
         assert!(read_message(&mut &unmasked[..]).is_err());
-        assert!(read_message(&mut &[0x81, 0xff, 0, 0, 0, 0, 0, 1, 0, 0][..]).is_err());
+        // In pieces, with a ping between them: one message. A piece of none, and a second begun in the first, aren't any.
+        let pieces = [masked(1, false, b"in "), masked(9, true, b"?"), masked(0, false, b"three "), masked(0, true, b"pieces")].concat();
+        assert_eq!(read_message(&mut &pieces[..]), Ok(Message::Text("in three pieces".into())));
+        assert_eq!(read_message(&mut &masked(0, true, b"piece")[..]), Err("a piece of no message".into()));
+        assert_eq!(read_message(&mut &[masked(1, false, b"one"), masked(1, true, b"two")].concat()[..]), Err("a piece of no message".into()));
+        // `MESSAGE` bytes are taken, and one more isn't: in one piece, or with what came before it.
+        let long = |opcode: u8, length: usize| [vec![0x80 | opcode, 0xff], (length as u64).to_be_bytes().to_vec(), vec![0; 4], vec![b'a'; length]].concat();
+        assert_eq!(read_message(&mut &long(1, MESSAGE)[..]), Ok(Message::Text("a".repeat(MESSAGE))));
+        assert_eq!(read_message(&mut &long(1, MESSAGE + 1)[..]), Err("a message too long".into()));
+        assert_eq!(read_message(&mut &[masked(1, false, b"a"), long(0, MESSAGE)].concat()[..]), Err("a message too long".into()));
     }
 
     #[test]
@@ -1111,6 +1137,9 @@ mod tests {
         assert_eq!(parse(r#"{"type":"press","button":"home"}"#), Ok(Input::Press("home".into())));
         assert!(parse(r#"{"type":"type","text":""}"#).is_err());
         assert_eq!(parse(r#"{"type":"paste","text":"日本語"}"#), Ok(Input::Paste("日本語".into())));
+        let text = |kind: &str, text: &str| input(&json!({ "type": kind, "text": text }));
+        assert!(text("type", &"a".repeat(2000)).is_ok() && text("type", &"a".repeat(2001)).is_err());
+        assert!(text("paste", &"あ\n".repeat(10000)).is_ok() && text("paste", "").is_err());
         assert!(parse(r#"{"type":"elements"}"#).is_err());
         assert_eq!(parse(r#"{"type":"pinch","x":0.5,"y":0.5,"scale":2,"degrees":-30,"ms":400}"#), Ok(Input::Pinch((0.5, 0.5), 2.0, -30.0, 400)));
         assert!(parse(r#"{"type":"pinch","x":0.5,"y":0.5,"scale":9,"degrees":0,"ms":400}"#).is_err());

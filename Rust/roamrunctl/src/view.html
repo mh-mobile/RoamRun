@@ -447,7 +447,7 @@ function said(message) {
     case "agent": agentPressed(message.what, message.points || []); break;
     case "done":
       log(`${message.what}: ${message.ms} ms`);
-      if (message.what === "paste") $("toast").hidden = true;
+      if (message.what === "paste" && $("toast").textContent.startsWith("Pasting")) $("toast").hidden = true;
       break;
     case "error": log(`${message.what}: ${message.error}`, true); toast(`${message.what} failed: ${message.error}`, true); break;
   }
@@ -528,23 +528,33 @@ canvas.addEventListener("pointercancel", (e) => lifted(e, true));
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // Text to the device: what a US keyboard types (with Return and Backspace) is typed key by key; anything else
-// (Japanese, emoji) goes through its pasteboard, which takes a few seconds.
-function typed(text) {
-  const ascii = /^[\x20-\x7e\n\b]*$/.test(text);
-  if (!ascii) toast("Pasting… (through the device's pasteboard: a few seconds)", false, 0);
-  send({ type: ascii ? "type" : "paste", text });
+// (Japanese, emoji), and more than can be typed, goes through its pasteboard, which takes a few seconds.
+const LONGEST_TYPED = 2000, LONGEST_MESSAGE = 65536;   // characters, bytes: the server takes no more
+function typed(text, whole = false) {
+  const keys = !whole && text.length <= LONGEST_TYPED && /^[\x20-\x7e\n\b]*$/.test(text);
+  const message = { type: keys ? "type" : "paste", text };
+  if (new TextEncoder().encode(JSON.stringify(message)).length > LONGEST_MESSAGE) return toast("Too long to paste at once (64 KB is the most): nothing of it was sent", true);
+  if (!keys) toast("Pasting… (through the device's pasteboard: a few seconds)", false, 0);
+  send(message);
 }
 // Keys that aren't US-keyboard ones (ä, é), pressed one by one outside Type, go together as one paste.
 let unusual = "", unusualTimer;
+// A key held with others that is the browser's. Option makes characters on a Mac (and an iPad's keyboard): only
+// Option-Backspace and the like aren't taken. Elsewhere AltGr does, told apart or given as Control and Alt (Windows), where
+// Firefox takes any Control-Alt for it: a letter, a digit or a named key (Backspace) is a shortcut then.
+const apple = /^(Mac|iP)/.test(navigator.platform);
+const shortcut = (e) => e.metaKey || (apple ? e.ctrlKey || (e.altKey && [...e.key].length > 1)
+  : e.ctrlKey !== e.altKey || (e.ctrlKey && (!e.getModifierState("AltGraph") || /^([a-z0-9]|..+)$/i.test(e.key))));
 function flushUnusual() { clearTimeout(unusualTimer); if (unusual) { const text = unusual; unusual = ""; typed(text); } }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("panel").hidden) { showDetails(false); return; }
-  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.target === $("typing") || e.target === $("tokenInput")) return;
+  if (shortcut(e) || e.isComposing || e.target === $("typing") || e.target === $("tokenInput")) return;
   // A button with the keyboard's focus is pressed by Enter and Space, as any: they aren't sent.
-  if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("button")) return;
-  const text = e.key === "Enter" ? "\n" : e.key === "Backspace" ? "\b" : e.key.length === 1 || [...e.key].length === 1 ? e.key : null;
+  const space = e.key === " " || e.key === "\u00a0";   // what Option-Space gives
+  if ((e.key === "Enter" || space) && e.target.closest && e.target.closest("button")) return;
+  const text = e.key === "Enter" ? "\n" : space ? " " : e.key === "Backspace" ? "\b" : e.key.length === 1 || [...e.key].length === 1 ? e.key : null;
   if (text === null) {
-    if (!["Shift", "CapsLock", "Escape", "Process", "Tab", "Dead"].includes(e.key)) toast(`${e.key} can't be sent: Type takes text, Return and Backspace`, true, 3000);
+    if (!["Shift", "CapsLock", "Escape", "Process", "Tab", "Dead", "AltGraph"].includes(e.key)) toast(`${e.key} can't be sent: Type takes text, Return and Backspace`, true, 3000);
     return;
   }
   e.preventDefault();
@@ -589,6 +599,15 @@ function took() {
 // Some deletions come as an input alone, with no beforeinput (Chrome's execCommand).
 // Not while composing, though the input says otherwise: that deletion is the composition's.
 typing.addEventListener("input", (e) => { if (!e.isComposing) { if (!composing) deleting ||= deletes(e); took(); } });
+// The field has one line, and a paste into it loses its line breaks: text of several lines goes as it was copied,
+// pasted there too (typed, each break would be a Return, which sends a message in many apps).
+typing.addEventListener("paste", (e) => {
+  const text = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+  if (composing || !/\n[^\n]/.test(text)) return;   // one line, with the break it was copied with: as ever, without it
+  e.preventDefault();
+  emptied();
+  typed(text, true);
+});
 // Safari gives the Return that chooses a composition after compositionend, not composing but with keyCode 229.
 typing.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); typed("\n"); } });
 

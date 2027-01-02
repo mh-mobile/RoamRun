@@ -1,7 +1,7 @@
 // view's page against a made-up server: run by scripts/page-check.sh. Each check opens the page anew, with a
 // WebSocket that records what the page sends and lets a check say what the server sends, a VideoDecoder that
-// records what it is given, and Playwright's clock. Checks look at what is sent and at the page's state, not at
-// its wording. With a name (or part of one) as the argument, only those checks run.
+// records what it is given, and Playwright's clock. Checks look at what is sent and at the page's state, and at
+// its wording only to tell one note from another. With a name (or part of one) as the argument, only those checks run.
 "use strict";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -134,6 +134,64 @@ const checks = {
     await page.locator("#screen").click();
     const inputs = (await page.evaluate(() => __sent())).filter((m) => !["hello", "ack"].includes(m.type));
     assert.deepEqual(inputs.slice(0, 2).map((m) => [m.type, m.text]), [["paste", "äé"], ["tap", undefined]]);
+  },
+
+  async "characters made with Option (a Mac) or AltGr go to the device, and the browser's shortcuts don't"(page) {
+    const typedWith = (keys) => page.evaluate((keys) => {
+      const before = __sent().length;
+      for (const init of keys) document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+      flushUnusual();
+      return __sent().slice(before).map((m) => [m.type, m.text]);
+    }, keys);
+    const at = async (platform) => {
+      await page.addInitScript((platform) => Object.defineProperty(navigator, "platform", { get: () => platform, configurable: true }), platform);
+      await page.reload();
+      await page.waitForFunction(() => __sent().some((m) => m.type === "hello"));
+    };
+    await at("MacIntel");
+    assert.deepEqual(await typedWith([
+      { key: "@", altKey: true }, { key: "ß", altKey: true },
+      { key: "Backspace", altKey: true }, { key: "ArrowLeft", altKey: true }, { key: "Dead", altKey: true },
+      { key: "ƒ", altKey: true, ctrlKey: true }, { key: "c", metaKey: true }, { key: "å", metaKey: true, altKey: true }, { key: "a", ctrlKey: true },
+    ]), [["type", "@"], ["paste", "ß"]]);
+    assert.deepEqual(await typedWith([{ key: "\u00a0", altKey: true }]), [["type", " "]]);   // Option-Space
+    await at("Win32");
+    assert.deepEqual(await typedWith([
+      { key: "@", altKey: true, ctrlKey: true, modifierAltGraph: true }, { key: "€", modifierAltGraph: true },
+      { key: "AltGraph", ctrlKey: true, altKey: true, modifierAltGraph: true }, { key: "Enter", modifierAltGraph: true },
+      { key: "t", ctrlKey: true, altKey: true, modifierAltGraph: true },
+      { key: "Backspace", ctrlKey: true, altKey: true, modifierAltGraph: true }, { key: "Alt", ctrlKey: true, altKey: true, modifierAltGraph: true },
+      { key: "f", altKey: true }, { key: "a", ctrlKey: true }, { key: "q", ctrlKey: true, altKey: true },
+      { key: "[", ctrlKey: true, modifierAltGraph: true }, { key: "[", altKey: true, modifierAltGraph: true },
+    ]), [["type", "@"], ["paste", "€"], ["type", "\n"]]);
+    assert.match(await page.textContent("#toast"), /^Pasting/);   // none of AltGr itself
+  },
+
+  async "text pasted into Type keeps its line breaks, and what is too long to type is pasted, or said to be too long"(page) {
+    await page.click("#keyboard");
+    const paste = (text) => page.evaluate((text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      const taken = !$("typing").dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      if (!taken) document.execCommand("insertText", false, text);   // what the browser does with it then
+    }, text);
+    await page.press("#typing", "ArrowLeft");     // before the field's space: a paste leaves it ready for a Backspace
+    await paste("one\r\ntwo\n");
+    await page.keyboard.press("Backspace");
+    await paste("one line\n");                     // a line copied with its break: typed, without it
+    await paste("a".repeat(2000));
+    await paste("a".repeat(2001));
+    const room = 65536 - JSON.stringify({ type: "paste", text: "" }).length;
+    await paste("a\n" + "b".repeat(room - 3));     // the break takes two
+    assert.match(await page.textContent("#toast"), /^Pasting/);
+    await paste("a\n" + "b".repeat(room - 2));
+    await page.evaluate(() => __says({ type: "done", what: "paste" }));   // the one before it, done meanwhile
+    assert.equal(await page.isVisible("#toast"), true);
+    assert.match(await page.textContent("#toast"), /^Too long to paste at once/);
+    const inputs = (await page.evaluate(() => __sent())).filter((m) => ["type", "paste"].includes(m.type));
+    assert.deepEqual(inputs.map((m) => [m.type, m.text.length]), [["paste", 8], ["type", 1], ["type", 8], ["type", 2000], ["paste", 2001], ["paste", room - 1]]);
+    assert.equal(inputs[0].text, "one\ntwo\n");
+    assert.equal(await page.inputValue("#typing"), " ");
   },
 
   async "no point is sent before this connection's first picture: after a reconnect the older one is shown"(page) {
