@@ -33,7 +33,7 @@ struct USBShareNow: Equatable {
         case .denied:
             return ("Local network blocked", "macOS is blocking access to the local network, so nothing reaches the "
                 +
-                "device. Turn on RoamRun\(terminalPID == nil ? "" : " and your terminal app") in System Settings › Privacy & Security › Local Network.")
+                "device. Turn on RoamRun\(terminalPID == nil ? "" : " and your terminal app") in System Settings › Privacy & Security › Local Network. If \(terminalPID == nil ? "it is" : "both are") already on, see Limitations and known issues in the README.")
         }
     }
 
@@ -49,6 +49,8 @@ final class USBSharingController: ObservableObject {
     /// This Mac as the other one lists it: "name (address)".
     @Published private(set) var thisMac: String?
     @Published private(set) var refreshing = false
+    /// A look has ended: the later ones, every 10 s while the window is open, don't say "Looking…" again.
+    @Published private(set) var looked = false
     @Published private(set) var starting = false
     @Published private(set) var sharedDevice: USBDevice?
     @Published private(set) var allowedMac: MeshDevice?
@@ -111,6 +113,7 @@ final class USBSharingController: ObservableObject {
         guard !refreshing else { return }
         if let fake = Snapshot.fakeUSBDevices {
             devices = fake
+            looked = true
             macs = Snapshot.fakeMacs ?? []
             if let state = Snapshot.fakeUSBState {
                 sharedDevice = fake.first
@@ -122,7 +125,10 @@ final class USBSharingController: ObservableObject {
             return
         }
         refreshing = true
-        defer { refreshing = false }
+        defer {
+            refreshing = false
+            looked = true
+        }
         let client = TailscaleClient.fromSettings()
         async let found = Blocking.run {
             USBDevice.discover()

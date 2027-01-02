@@ -84,17 +84,19 @@ struct USBSharingView: View {
                     Text("Connected device").font(.headline)
                     if sharing.devices.isEmpty {
                         HStack(spacing: 8) {
-                            if sharing.refreshing {
+                            if !sharing.looked {
                                 ProgressView().controlSize(.small)
                             }
-                            Text(sharing
-                                .refreshing ? "Looking for USB devices…" :
-                                "Connect and unlock your iPhone or iPad to see it here.")
+                            Text(sharing.looked ? "Connect and unlock your iPhone or iPad to see it here." :
+                                "Looking for USB devices…")
                                 .foregroundStyle(.secondary)
                         }
                     } else {
                         Picker("Connected device", selection: $deviceID) {
                             Text("Choose a device…").tag("")
+                            if !deviceID.isEmpty, device == nil {
+                                Text("Selected device not found").tag(deviceID)
+                            }
                             ForEach(sharing.devices) {
                                 Text($0.label).tag($0.id)
                             }
@@ -114,7 +116,7 @@ struct USBSharingView: View {
                     }
                     .labelsHidden()
                     .accessibilityIdentifier("usb-allowed-mac-picker")
-                    if sharing.macs.isEmpty, !sharing.refreshing, sharing.discoveryError == nil {
+                    if sharing.macs.isEmpty, sharing.looked, sharing.discoveryError == nil {
                         Text(
                             "No other Macs found. Connect your Xcode Mac to Tailscale, then refresh. If Xcode is on this Mac, use Add Device instead."
                         )
