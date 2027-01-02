@@ -248,6 +248,7 @@ extension TimingSensitive {
     let html = OTA.indexHTML([(bundleID: "com.example.App", builds: [build])], base: "https://x/p", in: absentOTA)
     #expect(!html.contains("<script>alert"))
     #expect(html.contains("&lt;script&gt;"))
+    #expect(OTA.escape("<\u{301}\"\u{301}") == "&lt;\u{301}&quot;\u{301}")
     #expect(html.contains("NEWEST"))
     #expect(OTA.indexHTML([], base: "https://x/p", in: absentOTA).contains("No builds yet"))
 }
