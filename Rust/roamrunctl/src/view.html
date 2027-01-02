@@ -603,7 +603,7 @@ typing.addEventListener("input", (e) => { if (!e.isComposing) { if (!composing) 
 // pasted there too (typed, each break would be a Return, which sends a message in many apps).
 typing.addEventListener("paste", (e) => {
   const text = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
-  if (composing || !/\n[^\n]/.test(text)) return;   // one line, with the break it was copied with: as ever, without it
+  if (composing || !/\n[^]/.test(text)) return;   // one line, with the break it was copied with: as ever, without it
   e.preventDefault();
   emptied();
   typed(text, true);

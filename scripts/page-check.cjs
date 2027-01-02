@@ -143,8 +143,9 @@ const checks = {
       flushUnusual();
       return __sent().slice(before).map((m) => [m.type, m.text]);
     }, keys);
+    await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => sessionStorage.getItem("platform") }));
     const at = async (platform) => {
-      await page.addInitScript((platform) => Object.defineProperty(navigator, "platform", { get: () => platform, configurable: true }), platform);
+      await page.evaluate((platform) => sessionStorage.setItem("platform", platform), platform);
       await page.reload();
       await page.waitForFunction(() => __sent().some((m) => m.type === "hello"));
     };
@@ -179,6 +180,7 @@ const checks = {
     await paste("one\r\ntwo\n");
     await page.keyboard.press("Backspace");
     await paste("one line\n");                     // a line copied with its break: typed, without it
+    await paste("one\n\n");                       // an empty line after it: both breaks are kept
     await paste("a".repeat(2000));
     await paste("a".repeat(2001));
     const room = 65536 - JSON.stringify({ type: "paste", text: "" }).length;
@@ -189,7 +191,7 @@ const checks = {
     assert.equal(await page.isVisible("#toast"), true);
     assert.match(await page.textContent("#toast"), /^Too long to paste at once/);
     const inputs = (await page.evaluate(() => __sent())).filter((m) => ["type", "paste"].includes(m.type));
-    assert.deepEqual(inputs.map((m) => [m.type, m.text.length]), [["paste", 8], ["type", 1], ["type", 8], ["type", 2000], ["paste", 2001], ["paste", room - 1]]);
+    assert.deepEqual(inputs.map((m) => [m.type, m.text.length]), [["paste", 8], ["type", 1], ["type", 8], ["paste", 5], ["type", 2000], ["paste", 2001], ["paste", room - 1]]);
     assert.equal(inputs[0].text, "one\ntwo\n");
     assert.equal(await page.inputValue("#typing"), " ");
   },
