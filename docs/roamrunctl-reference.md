@@ -572,12 +572,15 @@ connection goes, start view again. Sound comes only from a Mac.
   (how much closer or further apart they end, and how far they turn, about where they began), sent
   as the first lifts; three or more send nothing. A key is typed (what a US keyboard types, Return
   and Backspace: the page says so of any other key; keys a US keyboard doesn't have, pressed one
-  after another, go together as one paste); a button that has the keyboard's focus is pressed by
+  after another, go together as one paste; characters made with Option on a Mac or AltGr elsewhere
+  go too, by the same rule); a button that has the keyboard's focus is pressed by
   Enter and Space instead; buttons press home,
   lock and the volume. Type brings up a phone's on-screen keyboard (or takes this machine's input
   method) and sends what is typed there: typed key by key, or, where a US keyboard doesn't type it
   (Japanese), by `paste`, once the input method has it chosen, which takes a few seconds and leaves it
-  on the device's pasteboard; Refresh
+  on the device's pasteboard. Text pasted there goes the same way, and by `paste` too when it is
+  several lines or over 2,000 characters; over 64 KB as
+  JSON (a line break or a quote counts as two) it isn't sent, and the page says so; Refresh
   asks for a key frame; Full screen takes the browser's full screen, or the whole window where the
   browser gives a page none (Safari on an iPhone). Inputs go to the device one at a time, 20 at most
   waiting from one page (more are refused), and those of a page that is gone aren't made; the page
