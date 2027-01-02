@@ -1946,6 +1946,17 @@ pub unsafe extern "C" fn rr_pairing_listen_on(name: *const c_char, model: *const
     }
 }
 
+/// The library writes all this side says of itself (model and name among it) with a length of one byte: over
+/// 255 in all, what is sent can't be read back. The rest of it takes 184 (a model of 32 at most).
+const ROOM_FOR_MODEL_AND_NAME: usize = 255 - 184;
+
+/// `name` as far as there is room for it beside `model`, cut between characters.
+fn name_that_fits<'a>(name: &'a str, model: &str) -> &'a str {
+    let mut end = name.len().min(ROOM_FOR_MODEL_AND_NAME.saturating_sub(model.len()));
+    while !name.is_char_boundary(end) { end -= 1; }
+    &name[..end]
+}
+
 /// A pairing that listens — on `given`, or on a port of its own — and what to announce for it.
 pub(crate) fn listening(name: &str, model: &str, host: &str, given: Option<std::net::TcpListener>, only: Option<std::net::IpAddr>) -> Result<(RRPairing, String), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_stack_size(STACK).enable_all().build().map_err(|e| format!("no runtime: {e}"))?;
@@ -1962,7 +1973,7 @@ pub(crate) fn listening(name: &str, model: &str, host: &str, given: Option<std::
     // One identity per `host`, whatever it is named: pairing again replaces the
     // device's record of it, and another Mac of the same name doesn't.
     let file = RpPairingFile::generate(&format!("{LABEL} {host}"));
-    let mut info = PairableHostInfo::generate(name, model);
+    let mut info = PairableHostInfo::generate(name_that_fits(name, model), model);
     (info.serial_number, info.mac) = own_hardware(file.identifier());
     let txt = info.mdns_txt_records(file.identifier()).iter()
         .map(|(k, v)| format!("{}:{}", quoted(k), quoted(v))).collect::<Vec<_>>().join(",");
@@ -2297,7 +2308,7 @@ async fn hear(pairing: &RRPairing, arrivals: &mut Arrivals, show: &(impl Fn(&str
 
 #[cfg(test)]
 mod tests {
-    use super::{accept_pairing, listening, refused_stream, Mutex, Ordering, RRPairing, NOTED};
+    use super::{accept_pairing, listening, name_that_fits, refused_stream, Mutex, Ordering, RRPairing, NOTED};
 
     #[test]
     fn an_input_goes_without_a_stream_the_device_refused_but_not_one_that_didn_t_answer() {
@@ -2748,6 +2759,21 @@ mod tests {
     #[test]
     fn a_look_has_room_for_a_big_screen_on_a_slower_link() {
         assert!(SHOT_TIME >= Duration::from_secs(19) * 3);
+    }
+
+    /// A long name is cut to what ROOM_FOR_MODEL_AND_NAME leaves it, between characters, and a pairing is announced under that.
+    /// The room itself was measured in the library (a byte more, and its own reader fails): nothing here builds the message.
+    #[test]
+    fn a_long_name_is_cut_between_characters() {
+        assert_eq!(name_that_fits("RoamRun (Mac)", "Mac17,7"), "RoamRun (Mac)");
+        assert_eq!(name_that_fits(&"a".repeat(64), "Mac17,7"), "a".repeat(64));
+        assert_eq!(name_that_fits(&"a".repeat(65), "Mac17,7"), "a".repeat(64));
+        assert_eq!(name_that_fits(&"あ".repeat(30), "MacBookPro18,3"), "あ".repeat(19)); // 57 bytes
+        assert_eq!(name_that_fits(&"あ".repeat(30), "Mac16,11"), "あ".repeat(21)); // 63
+        assert_eq!(name_that_fits(&"あ".repeat(30), "Mac17,7"), "あ".repeat(21)); // room for 64: not a third of the next
+        let (pairing, said) = listening(&"あ".repeat(30), "Mac16,11", "test-host", local(), None).unwrap();
+        assert_eq!(pairing.info.name, "あ".repeat(21));
+        assert!(said.contains(&format!("\"{}\"", "あ".repeat(21))), "{said}");
     }
 
     /// What a device sends to make a pairing, as far as the code: its handshake, then pair-setup's first message.

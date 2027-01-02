@@ -356,7 +356,7 @@ final class ProxyBridge: ObservableObject {
             }
             // Said here too, not only in the log: what finds a port that moved.
             var waits = ""
-            if !searchesPort {
+            if !profile.bridgeSearchesPort {
                 waits = ". A bridge doesn't search for a Manual IP device's port. " +
                     Self.findsMovedPort(profile)
             } else if memory.onCellular {
@@ -1167,12 +1167,7 @@ final class ProxyBridge: ObservableObject {
         )
     }
 
-    /// Whether a start looks for a port that moved: only where Tailscale can say the device is up.
-    private var searchesPort: Bool {
-        profile.providerID == MeshProvider.tailscale.rawValue
-    }
-
-    /// What to do where `searchesPort` is false. A running `roamrun up` keeps the port it began with.
+    /// What to do where `bridgeSearchesPort` is false. A running `roamrun up` keeps the port it began with.
     nonisolated static func findsMovedPort(_ device: DeviceProfile) -> String {
         let name = CLI.commandName(device)
         return "If the device restarted, use Technical details › Find RemotePairing Port in the app; for a bridge in " +
@@ -1227,10 +1222,10 @@ final class ProxyBridge: ObservableObject {
         // offline — and not again soon after a scan found nothing (e.g. it's on cellular).
         let ip = candidate ?? p.providerIP
         let endpoint = "\(ip):\(p.remotePairingPort)"
-        if searchesPort, memory.onCellular {
+        if profile.bridgeSearchesPort, memory.onCellular {
             log("last seen on cellular — not scanning for its port until it is back on Wi‑Fi")
         }
-        guard searchesPort, !memory.onCellular,
+        guard profile.bridgeSearchesPort, !memory.onCellular,
               !memory.scansPaused(of: endpoint, now: env.now()),
               await pingDevice(ip) == .pong else { return (p, false) }
         // Awaited twice above: a Stop or a restart meanwhile owns the state now.

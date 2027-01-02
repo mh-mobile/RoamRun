@@ -108,6 +108,11 @@ struct DeviceProfile: Identifiable, Codable, Equatable {
     /// The Mac sharing this device over USB; nil uses the device's own VPN.
     var wiredPeer: WiredPeer? = nil
 
+    /// Whether its bridge looks for a port that moved: only where Tailscale can say the device is up.
+    var bridgeSearchesPort: Bool {
+        providerID == MeshProvider.tailscale.rawValue
+    }
+
     var symbol: String {
         Self.symbol(for: deviceType)
     }

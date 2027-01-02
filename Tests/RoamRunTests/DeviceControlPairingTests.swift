@@ -917,6 +917,18 @@ private final class StandInPairing: PairingListener, @unchecked Sendable {
     }
 }
 
+/// A name too long for the pairing is cut, and what is shown to look for in the device's list is what it lists.
+@Test func aPairingIsNamedAsTheDeviceListsIt() throws {
+    let named = { (name: String) in
+        let socket = try PairLink.listening(ip: "127.0.0.1", port: 0, interface: nil)
+        return try DevicePairing(name: name, host: UUID().uuidString, socket: socket.fd, only: "127.0.0.1")
+    }
+    #expect(try named("RoamRun (test)").name == "RoamRun (test)")
+    let long = String(repeating: "あ", count: 40)
+    let cut = try named(long)
+    #expect(cut.name.count < 40 && !cut.name.isEmpty && long.hasPrefix(cut.name) && cut.txt["name"] == cut.name)
+}
+
 /// The library's own listener: a connection that comes and goes before a code is in the log, with nothing said on the sheet.
 @Test func aConnectionThatEndsBeforeTheCodeIsLogged() throws {
     let dir = scratchDir()

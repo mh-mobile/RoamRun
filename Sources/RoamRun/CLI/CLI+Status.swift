@@ -196,9 +196,17 @@ extension CLI {
         guard !profiles.isEmpty else { print(noDevices)
             exit(0)
         }
+        let udid = { (p: DeviceProfile) in
+            live[p.id]?.udid ?? p.udid ?? "-"
+        }
         let w = max(4, profiles.map(\.displayName.count).max() ?? 4)
+        let u = max(25, profiles.map {
+            udid($0).count
+        }
+        .max() ?? 25) // 40 characters on an older device
         print("NAME".padding(toLength: w + 2, withPad: " ", startingAt: 0)
-            + "VPN ADDRESS      UDID                       ID                                    STATUS")
+            + "VPN ADDRESS      " + "UDID".padding(toLength: u + 2, withPad: " ", startingAt: 0)
+            + "ID                                    STATUS")
         for p in profiles {
             let e = live[p.id]
             let status = e.map {
@@ -206,7 +214,7 @@ extension CLI {
             } ?? BridgeStatus.off.title
             print(p.displayName.padding(toLength: w + 2, withPad: " ", startingAt: 0)
                 + p.providerIP.padding(toLength: 17, withPad: " ", startingAt: 0)
-                + (e?.udid ?? p.udid ?? "-").padding(toLength: 27, withPad: " ", startingAt: 0)
+                + udid(p).padding(toLength: u + 2, withPad: " ", startingAt: 0)
                 + p.id.uuidString.padding(toLength: 38, withPad: " ", startingAt: 0) + status)
         }
         exit(0)
