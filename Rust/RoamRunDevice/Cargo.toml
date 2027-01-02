@@ -33,8 +33,9 @@ libc = "0.2"
 opt-level = "s"
 
 # idevice with the host's serial number and address settable (a pairing lists on the device by
-# them), with the device verified at every connection by the key it gave when it paired, and with
-# pair-verify signed by whoever keeps the private key: its 0.1.68 and six commits. Gone when a
-# release of idevice has them.
+# them), with the device verified at every connection by the key it gave when it paired, with
+# pair-verify signed by whoever keeps the private key, and with nothing said on stdout, which may be
+# an MCP server's, when an upload is cut short: its 0.1.68 and nine commits. Gone when a release of
+# idevice has them.
 [patch.crates-io]
-idevice = { git = "https://github.com/mh-mobile/idevice", rev = "89cdb2409643deabab99999286b4c4d091c7c068" }
+idevice = { git = "https://github.com/mh-mobile/idevice", rev = "970d63c3ba331ead9e4cfd73c45ee27adfff4ef4" }

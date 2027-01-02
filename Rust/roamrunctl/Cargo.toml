@@ -41,4 +41,4 @@ opt-level = "s"
 
 # The same pin as Rust/RoamRunDevice's: a patch counts only in the manifest that is built.
 [patch.crates-io]
-idevice = { git = "https://github.com/mh-mobile/idevice", rev = "89cdb2409643deabab99999286b4c4d091c7c068" }
+idevice = { git = "https://github.com/mh-mobile/idevice", rev = "970d63c3ba331ead9e4cfd73c45ee27adfff4ef4" }
